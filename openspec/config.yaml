@@ -6,8 +6,8 @@ context: |
   RoleBlip uses a script-first Python agent core under backend/src/roleblip/.
   Supported Python: >=3.12,<3.14. Dependencies are declared in backend/pyproject.toml
   and locked in backend/uv.lock; the local environment is backend/.venv.
-  The MVP caller submits one English text question per invocation and returns one
-  English text response without carrying history between invocations.
+  The MVP caller submits one CV + one job description in per invocation and returns one
+  one evidence-based comparison out without carrying history between invocations.
   LiteLLM's async Python SDK calls configured providers directly. Provider/model
   selection and provider credentials come from environment-backed configuration.
   The application owns the bounded orchestration loop and uses Agents SDK
