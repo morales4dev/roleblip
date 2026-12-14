@@ -11,10 +11,14 @@ _CHECKLIST_ENTRY_PATTERN = re.compile(r"^- \[(?P<checked>[ xX])\] <(?P<url>[^<>]
 
 
 class ChecklistFormatError(ValueError):
+    """Raised when checklist entries cannot be parsed unambiguously."""
+
     pass
 
 
 class ChecklistStorageError(OSError):
+    """Raised when the checklist cannot be read, written, or cleaned up."""
+
     pass
 
 
@@ -22,6 +26,7 @@ def append_new_jobs(
     checklist_path: Path,
     job_links: list[LinkedInJobLink],
 ) -> int:
+    """Atomically append unseen job IDs while preserving entries, and return the number added."""
     if not job_links:
         return 0
 

@@ -13,6 +13,8 @@ _TRAILING_TEXT_PUNCTUATION = ".,;:!?)]}"
 
 @dataclass(frozen=True)
 class LinkedInJobLink:
+    """Represent a LinkedIn job's numeric ID and complete source URL."""
+
     job_id: str
     url: str
 
@@ -23,6 +25,7 @@ class _AnchorParser(HTMLParser):
         self.hrefs: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Collect anchor href attributes encountered while parsing HTML."""
         if tag.lower() != "a":
             return
         self.hrefs.extend(
@@ -31,6 +34,7 @@ class _AnchorParser(HTMLParser):
 
 
 def extract_job_links(raw_message: bytes) -> list[LinkedInJobLink]:
+    """Parse a raw MIME email and return unique supported LinkedIn job links in first-seen order."""
     message = BytesParser(policy=policy.default).parsebytes(raw_message)
     links: dict[str, LinkedInJobLink] = {}
 
@@ -72,6 +76,7 @@ def _html_link_targets(content: str) -> list[str]:
 
 
 def parse_linkedin_job_url(candidate: str) -> LinkedInJobLink | None:
+    """Return a parsed link for a supported direct LinkedIn job URL, or None if unsupported."""
     try:
         parsed = urlsplit(candidate)
         port = parsed.port

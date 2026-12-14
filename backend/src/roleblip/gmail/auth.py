@@ -14,6 +14,8 @@ DEFAULT_TOKEN_PATH = REPOSITORY_ROOT / ".gmail-token.json"
 
 
 class GmailAuthorizationError(RuntimeError):
+    """Raised when Gmail OAuth credentials cannot be obtained or refreshed."""
+
     pass
 
 
@@ -21,6 +23,7 @@ def get_gmail_credentials(
     client_path: Path = DEFAULT_CLIENT_PATH,
     token_path: Path = DEFAULT_TOKEN_PATH,
 ) -> Credentials:
+    """Return valid Gmail credentials, obtaining consent if needed or raising on failure."""
     credentials = _load_credentials(token_path)
     if credentials is not None and credentials.valid:
         _restrict_token_permissions(token_path)
