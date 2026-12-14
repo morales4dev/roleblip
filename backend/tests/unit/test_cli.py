@@ -112,8 +112,8 @@ def test_import_command_reports_result_and_uses_output_path(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import roleblip.gmail_auth as gmail_auth
-    import roleblip.gmail_import as gmail_import
+    import roleblip.gmail.auth as gmail_auth
+    import roleblip.gmail.importer as gmail_import
 
     credentials = object()
     service = object()
@@ -143,8 +143,8 @@ def test_import_command_reports_authentication_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import roleblip.gmail_auth as gmail_auth
-    from roleblip.gmail_auth import GmailAuthorizationError
+    import roleblip.gmail.auth as gmail_auth
+    from roleblip.gmail.auth import GmailAuthorizationError
 
     monkeypatch.setattr(
         gmail_auth,

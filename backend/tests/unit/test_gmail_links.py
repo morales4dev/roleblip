@@ -1,6 +1,6 @@
 from email.message import EmailMessage
 
-from roleblip.gmail_links import LinkedInJobLink, extract_job_links
+from roleblip.gmail.links import LinkedInJobLink, extract_job_links
 
 
 def test_extracts_plain_and_html_links_and_deduplicates_by_job_id():

@@ -3,9 +3,9 @@ import re
 import tempfile
 from pathlib import Path
 
-from roleblip.gmail_links import LinkedInJobLink, parse_linkedin_job_url
+from roleblip.gmail.links import LinkedInJobLink, parse_linkedin_job_url
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CHECKLIST_PATH = REPOSITORY_ROOT / ".linkedin-jobs.md"
 _CHECKLIST_ENTRY_PATTERN = re.compile(r"^- \[(?P<checked>[ xX])\] <(?P<url>[^<>]+)>$")
 

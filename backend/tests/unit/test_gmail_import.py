@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 import pytest
 from googleapiclient.errors import HttpError
 
-from roleblip.gmail_checklist import ChecklistStorageError
-from roleblip.gmail_import import (
+from roleblip.gmail.checklist import ChecklistStorageError
+from roleblip.gmail.importer import (
     GmailImportError,
     import_linkedin_alerts,
 )
@@ -168,7 +168,7 @@ def test_checklist_write_failure_does_not_label_message(tmp_path):
     )
 
     with patch(
-        "roleblip.gmail_import.append_new_jobs",
+        "roleblip.gmail.importer.append_new_jobs",
         side_effect=ChecklistStorageError("disk full"),
     ):
         with pytest.raises(GmailImportError, match="save jobs"):

@@ -6,7 +6,7 @@ Operator runbook for the Python agent core.
 
 Python 3.12-3.13. Dependencies and supported Python versions are declared in `pyproject.toml`, with exact resolutions in `uv.lock`. The local environment is `.venv`.
 
-The importable async agent core and CLI live under `src/roleblip/`. Self-contained comparisons use one direct LiteLLM request. Requests that need model-directed tool actions use registered OpenAI Agents SDK `@function_tool`s in a bounded explicit Python loop, without the SDK Runner.
+The importable async agent core and CLI live under `src/roleblip/`. Capability packages are separated into `comparison/` and `gmail/`; `cli.py` dispatches commands across them. Self-contained comparisons use one direct LiteLLM request. Requests that need model-directed tool actions use registered OpenAI Agents SDK `@function_tool`s in a bounded explicit Python loop, without the SDK Runner.
 
 ## Setup
 

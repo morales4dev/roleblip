@@ -2,12 +2,12 @@ from unittest.mock import patch
 
 import pytest
 
-from roleblip.gmail_checklist import (
+from roleblip.gmail.checklist import (
     ChecklistFormatError,
     ChecklistStorageError,
     append_new_jobs,
 )
-from roleblip.gmail_links import LinkedInJobLink
+from roleblip.gmail.links import LinkedInJobLink
 
 
 def test_appends_new_jobs_and_preserves_existing_entries(tmp_path):
@@ -65,7 +65,7 @@ def test_write_failure_leaves_original_file_unchanged(tmp_path):
     original = "# Saved jobs\n"
     checklist.write_text(original)
 
-    with patch("roleblip.gmail_checklist.os.replace", side_effect=OSError("disk full")):
+    with patch("roleblip.gmail.checklist.os.replace", side_effect=OSError("disk full")):
         with pytest.raises(ChecklistStorageError, match="save"):
             append_new_jobs(
                 checklist,

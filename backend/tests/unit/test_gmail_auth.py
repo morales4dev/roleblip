@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 from google.auth.exceptions import RefreshError
 
-from roleblip.gmail_auth import GmailAuthorizationError, get_gmail_credentials
+from roleblip.gmail.auth import GmailAuthorizationError, get_gmail_credentials
 
 
 def test_first_authorization_persists_owner_only_token(tmp_path):
@@ -15,8 +15,8 @@ def test_first_authorization_persists_owner_only_token(tmp_path):
     flow = Mock()
     flow.run_local_server.return_value = credentials
 
-    with patch("roleblip.gmail_auth.Credentials") as credentials_type:
-        with patch("roleblip.gmail_auth.InstalledAppFlow") as flow_type:
+    with patch("roleblip.gmail.auth.Credentials") as credentials_type:
+        with patch("roleblip.gmail.auth.InstalledAppFlow") as flow_type:
             flow_type.from_client_secrets_file.return_value = flow
 
             result = get_gmail_credentials(
@@ -36,8 +36,8 @@ def test_valid_token_is_reused_without_browser_consent(tmp_path):
     token_path.write_text("{}")
     credentials = Mock(valid=True)
 
-    with patch("roleblip.gmail_auth.Credentials") as credentials_type:
-        with patch("roleblip.gmail_auth.InstalledAppFlow") as flow_type:
+    with patch("roleblip.gmail.auth.Credentials") as credentials_type:
+        with patch("roleblip.gmail.auth.InstalledAppFlow") as flow_type:
             credentials_type.from_authorized_user_file.return_value = credentials
 
             result = get_gmail_credentials(
@@ -56,8 +56,8 @@ def test_refresh_failure_is_reported_without_reauthorizing(tmp_path):
     credentials = Mock(valid=False, expired=True, refresh_token="refresh")
     credentials.refresh.side_effect = RefreshError("revoked")
 
-    with patch("roleblip.gmail_auth.Credentials") as credentials_type:
-        with patch("roleblip.gmail_auth.InstalledAppFlow") as flow_type:
+    with patch("roleblip.gmail.auth.Credentials") as credentials_type:
+        with patch("roleblip.gmail.auth.InstalledAppFlow") as flow_type:
             credentials_type.from_authorized_user_file.return_value = credentials
 
             with pytest.raises(GmailAuthorizationError, match="refresh"):

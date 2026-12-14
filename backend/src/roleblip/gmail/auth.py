@@ -8,7 +8,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
 GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
-REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CLIENT_PATH = REPOSITORY_ROOT / ".gmail-client.json"
 DEFAULT_TOKEN_PATH = REPOSITORY_ROOT / ".gmail-token.json"
 

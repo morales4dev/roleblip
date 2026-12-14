@@ -62,12 +62,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _run_gmail_import(output_path: Path | None) -> int:
-    from roleblip.gmail_auth import (
+    from roleblip.gmail.auth import (
         GmailAuthorizationError,
         get_gmail_credentials,
     )
-    from roleblip.gmail_checklist import DEFAULT_CHECKLIST_PATH
-    from roleblip.gmail_import import (
+    from roleblip.gmail.checklist import DEFAULT_CHECKLIST_PATH
+    from roleblip.gmail.importer import (
         GmailImportError,
         build_gmail_service,
         import_linkedin_alerts,

@@ -11,8 +11,8 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import Resource, build
 from googleapiclient.errors import HttpError
 
-from roleblip.gmail_checklist import DEFAULT_CHECKLIST_PATH, append_new_jobs
-from roleblip.gmail_links import extract_job_links
+from roleblip.gmail.checklist import DEFAULT_CHECKLIST_PATH, append_new_jobs
+from roleblip.gmail.links import extract_job_links
 
 ALERT_SENDER = "jobalerts-noreply@linkedin.com"
 PROCESSED_LABEL_NAME = "RoleBlip-Processed"
