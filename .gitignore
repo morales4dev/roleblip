@@ -153,6 +153,9 @@ activemq-data/
 .env
 .envrc
 .venv
+.gmail-client.json
+.gmail-token.json
+.linkedin-jobs.md
 env/
 venv/
 ENV/

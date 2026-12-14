@@ -18,6 +18,25 @@ uv sync --locked
 
 Copy `.env.example` to `.env` at the **repo root** (one directory above this file). Set `MODEL_NAME` to a LiteLLM provider/model identifier and set that provider's API key, such as `OPENAI_API_KEY`. `.env` is gitignored.
 
+## Gmail OAuth setup
+
+The LinkedIn alert importer uses the Gmail `gmail.modify` scope so it can read matching alerts and apply its processed label. It does not send, archive, or delete messages.
+
+1. In Google Cloud, select or create a project and enable the Gmail API.
+2. Configure the OAuth consent screen for the intended audience and add your account as a test user if the app is in external testing.
+3. Create an OAuth client ID for a **Desktop app** and download its client configuration to `.gmail-client.json` in the repository root.
+4. On the importer's first run, approve the requested Gmail access in the browser. The refresh credentials are saved to `.gmail-token.json` in the repository root and reused on later runs.
+
+Both files are gitignored. The token file is written with owner-only permissions; this limits access by other local users but does not encrypt it or protect it from other processes running as your account. Do not share either file or commit them. If an external OAuth app remains in Testing, Gmail refresh tokens generally expire after seven days; Workspace policy, revocation, and other Google account changes can also require authorization again.
+
+Imported jobs are saved in the repository-root `.linkedin-jobs.md` as entries such as:
+
+```markdown
+- [ ] <https://www.linkedin.com/jobs/view/1234567890?trackingId=example>
+```
+
+The importer deduplicates by numeric LinkedIn job ID and preserves existing URLs and checked states. Run one import at a time, and do not edit the checklist while an import is running; concurrent changes are not coordinated.
+
 ## Run
 
 From this directory:
