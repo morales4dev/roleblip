@@ -49,13 +49,60 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Path to a job-description .md file",
     )
+    import_parser = subparsers.add_parser(
+        "import-linkedin-alerts",
+        help="Import LinkedIn job-alert links from Gmail",
+    )
+    import_parser.add_argument(
+        "--output",
+        type=Path,
+        help="Checklist output path (defaults to the repository-root checklist)",
+    )
     return parser
+
+
+def _run_gmail_import(output_path: Path | None) -> int:
+    from roleblip.gmail_auth import (
+        GmailAuthorizationError,
+        get_gmail_credentials,
+    )
+    from roleblip.gmail_checklist import DEFAULT_CHECKLIST_PATH
+    from roleblip.gmail_import import (
+        GmailImportError,
+        build_gmail_service,
+        import_linkedin_alerts,
+    )
+
+    checklist_path = output_path or DEFAULT_CHECKLIST_PATH
+    try:
+        credentials = get_gmail_credentials()
+        service = build_gmail_service(credentials)
+        result = import_linkedin_alerts(service, checklist_path)
+    except (GmailAuthorizationError, GmailImportError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Added {result.added_jobs} new job(s); processed "
+        f"{result.processed_messages} message(s); ignored "
+        f"{result.ignored_messages} unrelated message(s). Checklist: {checklist_path}"
+    )
+    for message_id in result.unprocessed_message_ids:
+        print(
+            f"Warning: Gmail message {message_id} had no supported LinkedIn job links "
+            "and remains unprocessed.",
+            file=sys.stderr,
+        )
+    return 1 if result.unprocessed_message_ids else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the RoleBlip CLI."""
     parser = _build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "import-linkedin-alerts":
+        return _run_gmail_import(args.output)
 
     try:
         cv_text, jd_text = load_comparison_inputs(args.cv, args.jd)

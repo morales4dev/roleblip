@@ -17,10 +17,11 @@
 
 - [x] 3.1 Implement Gmail sender/label filtering, pagination, sender verification, and per-message labeling; verify mocked tests cover matching, already-labeled and unrelated messages, multiple pages, and Gmail errors.
 - [x] 3.2 Implement save-before-label orchestration and explicit error reporting; verify mocked tests cover no extractable URLs, write failure, label failure followed by retry, and duplicate jobs across messages.
-- [ ] 3.3 Add the separate import CLI command and output option without changing comparison behavior; verify offline CLI tests cover success, failure, and the existing compare command.
-- [ ] 3.4 Document the command, label semantics, limitations, and manual operation; verify command help matches the runbook.
+- [x] 3.3 Add the separate import CLI command and output option without changing comparison behavior; verify offline CLI tests cover success, failure, and the existing compare command.
+- [x] 3.4 Document the command, label semantics, limitations, and manual operation; verify command help matches the runbook.
 
 ## 4. Integration verification
 
-- [ ] 4.1 Run the backend offline unit suite and `openspec validate import-linkedin-gmail-alerts --type change --strict`; verify both pass.
-- [ ] 4.2 With explicit user permission and sanitized representative alert data, optionally verify real Gmail extraction and retry behavior without exposing email contents; otherwise record that live verification was not performed.
+- [x] 4.1 Run the backend offline unit suite and `openspec validate import-linkedin-gmail-alerts --type change --strict`; verify both pass.
+- [x] 4.2 With explicit user permission and sanitized representative alert data, optionally verify real Gmail extraction and retry behavior without exposing email contents; otherwise record that live verification was not performed.
+  - Live Gmail verification was not performed; no explicit authorization or sanitized sample was provided.

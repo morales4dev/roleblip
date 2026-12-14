@@ -105,3 +105,90 @@ def test_main_requires_both_input_arguments(tmp_path: Path) -> None:
         main(["compare", "--cv", str(cv_path)])
 
     assert error.value.code == 2
+
+
+def test_import_command_reports_result_and_uses_output_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import roleblip.gmail_auth as gmail_auth
+    import roleblip.gmail_import as gmail_import
+
+    credentials = object()
+    service = object()
+    result = gmail_import.GmailImportResult(
+        processed_messages=2,
+        added_jobs=3,
+        ignored_messages=0,
+        already_processed_messages=0,
+        unprocessed_message_ids=(),
+    )
+    output_path = tmp_path / "jobs.md"
+    monkeypatch.setattr(gmail_auth, "get_gmail_credentials", lambda: credentials)
+    monkeypatch.setattr(gmail_import, "build_gmail_service", lambda value: service)
+    monkeypatch.setattr(
+        gmail_import,
+        "import_linkedin_alerts",
+        lambda value, path: result,
+    )
+
+    exit_code = main(["import-linkedin-alerts", "--output", str(output_path)])
+
+    assert exit_code == 0
+    assert str(output_path) in capsys.readouterr().out
+
+
+def test_import_command_reports_authentication_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import roleblip.gmail_auth as gmail_auth
+    from roleblip.gmail_auth import GmailAuthorizationError
+
+    monkeypatch.setattr(
+        gmail_auth,
+        "get_gmail_credentials",
+        lambda: (_ for _ in ()).throw(GmailAuthorizationError("consent required")),
+    )
+
+    exit_code = main(["import-linkedin-alerts"])
+
+    captured = capsys.readouterr()
+    assert exit_code != 0
+    assert "consent required" in captured.err
+
+
+def test_compare_command_still_runs_the_existing_comparison(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import roleblip.comparison as comparison
+
+    cv_path, jd_path = _write_inputs(tmp_path)
+
+    async def compare_texts(cv_text: str, jd_text: str) -> str:
+        assert cv_text
+        assert jd_text
+        return "comparison report"
+
+    monkeypatch.setattr(comparison, "compare_texts", compare_texts)
+
+    exit_code = main(["compare", "--cv", str(cv_path), "--jd", str(jd_path)])
+
+    assert exit_code == 0
+    assert capsys.readouterr().out.strip() == "comparison report"
+
+
+def test_import_help_matches_the_runbook(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["import-linkedin-alerts", "--help"])
+
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert error.value.code == 0
+    assert "import-linkedin-alerts" in help_text
+    assert "--output" in help_text
+    assert "repository-root checklist" in help_text

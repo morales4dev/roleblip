@@ -55,6 +55,15 @@ according to its pricing. Review the provider's privacy and retention terms befo
 sending sensitive documents. RoleBlip does not log or persist the raw input contents;
 the comparison report is printed to standard output.
 
+To manually import LinkedIn job-alert links from Gmail:
+
+```bash
+uv run --locked roleblip import-linkedin-alerts
+uv run --locked roleblip import-linkedin-alerts --output /path/to/jobs.md
+```
+
+The default output is the repository-root `.linkedin-jobs.md`; `--output` overrides it. Use `roleblip import-linkedin-alerts --help` for the available options. On first use, the command opens the OAuth consent flow described above. It searches individual messages from `jobalerts-noreply@linkedin.com` that do not have the `RoleBlip-Processed` label, creates that label if needed, and applies it only after the message's links are safely stored in the checklist. It does not send, archive, or delete mail, and it does not call a model. Messages with no supported direct job links remain unlabelled, are reported by message ID, and make the command exit nonzero. Run imports manually, one at a time; do not edit the checklist while one is running.
+
 ## Test
 
 From this directory:
