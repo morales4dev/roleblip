@@ -3,6 +3,7 @@
 ## Layer 1 — generic small Python
 
 - Type hints on new and changed public functions.
+- Every public function, method, and class must have a docstring. One concise sentence is enough to describe an operation and, where relevant, its result, side effects, or errors. A simple data class may briefly describe the value it represents; an exception class should say when it is raised. Private names beginning with `_` do not need docstrings unless their behavior is non-obvious.
 - Use Pydantic at non-LLM Python boundaries such as configuration objects and parsed JSON. Declare Pydantic dependencies directly in `backend/pyproject.toml` when application code requires them.
 - Do not invent APIs, SDK methods, or library behavior. If it is not in the pin or Context7, do not guess.
 - SOLID, DRY, PEP 8.

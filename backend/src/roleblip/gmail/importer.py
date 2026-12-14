@@ -22,11 +22,15 @@ GMAIL_SEARCH_QUERY = (
 
 
 class GmailImportError(RuntimeError):
+    """Raised when Gmail access or alert processing fails."""
+
     pass
 
 
 @dataclass(frozen=True)
 class GmailImportResult:
+    """Summarize counts and unprocessed message IDs from one Gmail import run."""
+
     processed_messages: int
     added_jobs: int
     ignored_messages: int
@@ -35,6 +39,7 @@ class GmailImportResult:
 
 
 def build_gmail_service(credentials: Credentials) -> Resource:
+    """Build a Gmail API v1 client authenticated with the supplied OAuth credentials."""
     return build(
         "gmail",
         "v1",
@@ -47,6 +52,7 @@ def import_linkedin_alerts(
     service: Resource,
     checklist_path: Path = DEFAULT_CHECKLIST_PATH,
 ) -> GmailImportResult:
+    """Import unprocessed alerts, save deduplicated links before labeling, and return a run summary."""
     processed_label_id = _ensure_processed_label(service)
     message_ids = _list_unprocessed_message_ids(service)
     processed_messages = 0
