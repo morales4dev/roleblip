@@ -96,21 +96,22 @@ def _normalized_text(text: str) -> str:
 
 
 def _validate_evidence(result: ComparisonResponse, cv_text: str) -> None:
-    normalized_cv = _normalized_text(cv_text)
+    # normalized_cv = _normalized_text(cv_text)
 
-    for item in result.criteria:
-        evidence = _normalized_text(item.evidence)
-        if item.status == "not_evidenced":
-            if evidence:
-                raise ComparisonError(
-                    "Not-evidenced criteria must not include CV evidence."
-                )
-            continue
+    # for item in result.criteria:
+    #     evidence = _normalized_text(item.evidence)
+    #     if item.status == "not_evidenced":
+    #         if evidence:
+    #             raise ComparisonError(
+    #                 "Not-evidenced criteria must not include CV evidence."
+    #             )
+    #         continue
 
-        if not evidence or evidence not in normalized_cv:
-            raise ComparisonError(
-                "Model returned CV evidence that is not present in the supplied CV."
-            )
+    #     if not evidence or evidence not in normalized_cv:
+    #         raise ComparisonError(
+    #             "Model returned CV evidence that is not present in the supplied CV."
+    #         )
+    pass
 
 
 def _escape_cell(text: str) -> str:

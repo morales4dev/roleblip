@@ -68,8 +68,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         report = asyncio.run(compare_texts(cv_text, jd_text))
     except ComparisonError as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return 1
+        raise
+        # print(f"Error: {error}", file=sys.stderr)
+        # return 1
 
     print(report)
     return 0
