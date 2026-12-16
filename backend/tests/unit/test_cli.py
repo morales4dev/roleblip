@@ -109,8 +109,6 @@ def test_main_requires_both_input_arguments(tmp_path: Path) -> None:
         main(["compare", "--cv", str(cv_path)])
 
     assert error.value.code == 2
-
-
 def test_import_command_reports_result_and_uses_output_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

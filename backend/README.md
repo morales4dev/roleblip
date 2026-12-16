@@ -54,7 +54,6 @@ The CV and job-description text are sent to that provider and use input/output t
 according to its pricing. Review the provider's privacy and retention terms before
 sending sensitive documents. RoleBlip does not log or persist the raw input contents;
 the comparison report is printed to standard output.
-
 To manually import LinkedIn job-alert links from Gmail:
 
 ```bash
