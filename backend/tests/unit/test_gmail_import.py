@@ -11,6 +11,7 @@ from roleblip.gmail.importer import (
     import_linkedin_alerts,
 )
 
+JOB_LINK_BASE_URL = "https://www.linkedin.com/comm/jobs/view"
 
 def _encoded_message(sender: str, body: str) -> str:
     message = EmailMessage()
@@ -44,7 +45,7 @@ def test_import_paginates_before_processing_and_verifies_each_sender(tmp_path):
                 "labelIds": ["INBOX"],
                 "raw": _encoded_message(
                     "LinkedIn Jobs <jobalerts-noreply@linkedin.com>",
-                    "https://www.linkedin.com/jobs/view/123?trackingId=test",
+                    f"{JOB_LINK_BASE_URL}/123?trackingId=test",
                 ),
             },
             {
@@ -52,7 +53,7 @@ def test_import_paginates_before_processing_and_verifies_each_sender(tmp_path):
                 "labelIds": ["INBOX"],
                 "raw": _encoded_message(
                     "person@example.com",
-                    "https://www.linkedin.com/jobs/view/456",
+                    f"{JOB_LINK_BASE_URL}/456",
                 ),
             },
             {"id": "already-labeled", "labelIds": ["processed-id"]},
@@ -73,7 +74,7 @@ def test_import_paginates_before_processing_and_verifies_each_sender(tmp_path):
             "labelIds": ["INBOX"],
             "raw": _encoded_message(
                 "LinkedIn Jobs <jobalerts-noreply@linkedin.com>",
-                "https://www.linkedin.com/jobs/view/123?trackingId=test",
+                f"{JOB_LINK_BASE_URL}/123?trackingId=test",
             ),
         },
         {
@@ -81,7 +82,7 @@ def test_import_paginates_before_processing_and_verifies_each_sender(tmp_path):
             "labelIds": ["INBOX"],
             "raw": _encoded_message(
                 "person@example.com",
-                "https://www.linkedin.com/jobs/view/456",
+                f"{JOB_LINK_BASE_URL}/456",
             ),
         },
         {"id": "already-labeled", "labelIds": ["processed-id"]},
@@ -116,7 +117,7 @@ def test_import_paginates_before_processing_and_verifies_each_sender(tmp_path):
         body={"addLabelIds": ["processed-id"]},
     )
     assert (tmp_path / "jobs.md").read_text() == (
-        "- [ ] <https://www.linkedin.com/jobs/view/123?trackingId=test>\n"
+        "- [ ] <https://www.linkedin.com/comm/jobs/view/123?trackingId=test>\n"
     )
 
 
@@ -161,7 +162,7 @@ def test_checklist_write_failure_does_not_label_message(tmp_path):
                 "labelIds": ["INBOX"],
                 "raw": _encoded_message(
                     "jobalerts-noreply@linkedin.com",
-                    "https://www.linkedin.com/jobs/view/123",
+                    f"{JOB_LINK_BASE_URL}/123",
                 ),
             }
         ],
@@ -181,7 +182,7 @@ def test_label_failure_can_be_retried_without_duplicate_or_reset(tmp_path):
     checklist = tmp_path / "jobs.md"
     raw_message = _encoded_message(
         "jobalerts-noreply@linkedin.com",
-        "https://www.linkedin.com/jobs/view/123?trackingId=first",
+        f"{JOB_LINK_BASE_URL}/123?trackingId=first",
     )
     first_service = _service_with_label_and_pages(
         [{"messages": [{"id": "retry"}]}],
@@ -216,7 +217,7 @@ def test_jobs_repeated_across_messages_are_saved_once(tmp_path):
                 "labelIds": ["INBOX"],
                 "raw": _encoded_message(
                     "jobalerts-noreply@linkedin.com",
-                    "https://www.linkedin.com/jobs/view/123?trackingId=first",
+                    f"{JOB_LINK_BASE_URL}/123?trackingId=first",
                 ),
             },
             {
@@ -224,7 +225,7 @@ def test_jobs_repeated_across_messages_are_saved_once(tmp_path):
                 "labelIds": ["INBOX"],
                 "raw": _encoded_message(
                     "jobalerts-noreply@linkedin.com",
-                    "https://www.linkedin.com/jobs/view/123?trackingId=second",
+                    f"{JOB_LINK_BASE_URL}/123?trackingId=second",
                 ),
             },
         ],
@@ -235,13 +236,13 @@ def test_jobs_repeated_across_messages_are_saved_once(tmp_path):
     assert result.processed_messages == 2
     assert result.added_jobs == 1
     assert (tmp_path / "jobs.md").read_text() == (
-        "- [ ] <https://www.linkedin.com/jobs/view/123?trackingId=first>\n"
+        "- [ ] <https://www.linkedin.com/comm/jobs/view/123?trackingId=first>\n"
     )
 
 
 def test_diagnostics_report_pagination_and_message_outcomes_without_private_data(tmp_path):
     events: list[str] = []
-    job_url = "https://www.linkedin.com/jobs/view/123?trackingId=private"
+    job_url = f"{JOB_LINK_BASE_URL}/123?trackingId=private"
     service = _service_with_label_and_pages(
         [
             {"messages": [{"id": "private-first"}], "nextPageToken": "next"},
@@ -304,7 +305,7 @@ def test_diagnostics_report_saved_progress_when_later_fetch_fails(tmp_path):
                 "labelIds": [],
                 "raw": _encoded_message(
                     "jobalerts-noreply@linkedin.com",
-                    "https://www.linkedin.com/jobs/view/123",
+                    f"{JOB_LINK_BASE_URL}/123",
                 ),
             },
             HttpError(Mock(status=403), b"quota"),
@@ -330,7 +331,7 @@ def test_diagnostics_distinguish_save_and_label_failures(tmp_path, stage, saved)
             "labelIds": [],
             "raw": _encoded_message(
                 "jobalerts-noreply@linkedin.com",
-                "https://www.linkedin.com/jobs/view/123",
+                f"{JOB_LINK_BASE_URL}/123",
             ),
         }],
     )

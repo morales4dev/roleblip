@@ -10,7 +10,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 _URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
-_JOB_PATH_PATTERN = re.compile(r"^/jobs/view/([0-9]+)/?$")
+_JOB_PATH_PATTERN = re.compile(r"^/comm/jobs/view/([0-9]+)/?$")
 _TRAILING_TEXT_PUNCTUATION = ".,;:!?)]}"
 _Rejection = Literal["invalid_url", "host", "authority", "path"]
 
