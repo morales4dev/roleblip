@@ -64,3 +64,46 @@ def test_message_without_supported_links_returns_empty_list():
     message.set_content("This alert did not contain a direct job link.")
 
     assert extract_job_links(message.as_bytes()) == []
+
+
+def test_parser_diagnostics_count_candidates_and_rejections_without_private_data():
+    message = EmailMessage()
+    message.set_content(
+        "Private body https://www.linkedin.com/jobs/view/123?tracking=private "
+        "https://www.linkedin.com/jobs/collections/recommended"
+    )
+    message.add_alternative(
+        '<a href="https://www.linkedin.com/jobs/view/123">duplicate</a>'
+        '<a href="ftp://www.linkedin.com/jobs/view/123">scheme</a>'
+        '<a href="https://private.example/jobs/view/123">host</a>'
+        '<a href="https://user:secret@www.linkedin.com/jobs/view/123">authority</a>'
+        '<a href="https://[broken">malformed</a>'
+        '<a href="https://www.linkedin.com/jobs/view/not-a-number">path</a>',
+        subtype="html",
+    )
+    events: list[str] = []
+
+    links = extract_job_links(message.as_bytes(), diagnostic=events.append)
+
+    assert links == [
+        LinkedInJobLink(
+            job_id="123",
+            url="https://www.linkedin.com/jobs/view/123?tracking=private",
+        )
+    ]
+    assert len(events) == 1
+    for field in (
+        "event=parser_summary",
+        "plain_parts=1",
+        "html_parts=1",
+        "candidates=8",
+        "accepted=2",
+        "unique_jobs=1",
+        "rejected_invalid_url=2",
+        "rejected_host=1",
+        "rejected_authority=1",
+        "rejected_path=2",
+    ):
+        assert field in events[0]
+    for private in ("Private body", "linkedin.com", "private.example", "secret", "123"):
+        assert private not in events[0]

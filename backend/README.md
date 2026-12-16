@@ -60,9 +60,14 @@ To manually import LinkedIn job-alert links from Gmail:
 ```bash
 uv run --locked roleblip import-linkedin-alerts
 uv run --locked roleblip import-linkedin-alerts --output /path/to/jobs.md
+uv run --locked roleblip import-linkedin-alerts --output /path/to/jobs.md --debug
 ```
 
 The default output is the repository-root `.linkedin-jobs.md`; `--output` overrides it. Use `roleblip import-linkedin-alerts --help` for the available options. On first use, the command opens the OAuth consent flow described above. It searches individual messages from `jobalerts-noreply@linkedin.com` that do not have the `RoleBlip-Processed` label, creates that label if needed, and applies it only after the message's links are safely stored in the checklist. It does not send, archive, or delete mail, and it does not call a model. Messages with no supported direct job links remain unlabelled, are reported by message ID, and make the command exit nonzero. Run imports manually, one at a time; do not edit the checklist while one is running.
+
+Use `--debug` to print structured progress events to standard error, including the current stage and cumulative counts of listed IDs, fetched messages, messages with supported links, newly saved jobs, labeled messages, and messages without supported links. On failure, the final diagnostic event shows the stage and counts reached so far. Diagnostic events omit message IDs, email contents, job URLs, and credentials; the existing error and warning messages can still contain message IDs or provider details, so review output before sharing it. This option does not change request pacing or retry quota failures.
+
+For each parsed message, `event=parser_summary` reports examined plain-text and HTML parts, candidate URLs or HTML anchor targets, accepted candidates, and unique jobs. Rejection counts distinguish malformed URLs or unsupported schemes (`rejected_invalid_url`), unsupported hosts (`rejected_host`), disallowed credentials or ports (`rejected_authority`), and unsupported paths (`rejected_path`). A malformed or out-of-range port is counted as an invalid URL. Candidate and rejection counts do not include text that the parser does not recognize as a URL.
 
 ## Test
 

@@ -1,6 +1,10 @@
+import base64
+from email.message import EmailMessage
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from googleapiclient.errors import HttpError
 
 from roleblip.cli import InputError, load_comparison_inputs, main
 
@@ -159,6 +163,101 @@ def test_import_command_reports_authentication_failure(
     assert "consent required" in captured.err
 
 
+@pytest.mark.parametrize("debug", [False, True])
+def test_import_debug_reports_progress_on_fetch_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    debug: bool,
+) -> None:
+    import roleblip.gmail.auth as gmail_auth
+    import roleblip.gmail.importer as gmail_import
+
+    service = Mock()
+    users = service.users.return_value
+    users.labels.return_value.list.return_value.execute.return_value = {
+        "labels": [{"id": "processed-id", "name": "RoleBlip-Processed"}]
+    }
+    users.messages.return_value.list.return_value.execute.return_value = {
+        "messages": [{"id": "private-message"}]
+    }
+    users.messages.return_value.get.return_value.execute.side_effect = HttpError(
+        Mock(status=403), b"quota"
+    )
+    monkeypatch.setattr(gmail_auth, "get_gmail_credentials", lambda: object())
+    monkeypatch.setattr(gmail_import, "build_gmail_service", lambda _: service)
+    args = ["import-linkedin-alerts", "--output", str(tmp_path / "jobs.md")]
+    if debug:
+        args.append("--debug")
+
+    exit_code = main(args)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Could not fetch Gmail message" in captured.err
+    if debug:
+        trace_lines = [
+            line for line in captured.err.splitlines() if line.startswith("event=")
+        ]
+        assert any(
+            "event=failed" in line
+            and "stage=fetch_message" in line
+            and "listed=1" in line
+            and "fetched=0" in line
+            for line in trace_lines
+        )
+        assert "private-message" not in "\n".join(trace_lines)
+    else:
+        assert "event=" not in captured.err
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_import_debug_reports_parser_summary_only_when_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    debug: bool,
+) -> None:
+    import roleblip.gmail.auth as gmail_auth
+    import roleblip.gmail.importer as gmail_import
+
+    message = EmailMessage()
+    message["From"] = "jobalerts-noreply@linkedin.com"
+    message.set_content("https://example.com/private-path")
+    service = Mock()
+    users = service.users.return_value
+    users.labels.return_value.list.return_value.execute.return_value = {
+        "labels": [{"id": "processed-id", "name": "RoleBlip-Processed"}]
+    }
+    users.messages.return_value.list.return_value.execute.return_value = {
+        "messages": [{"id": "private-message"}]
+    }
+    users.messages.return_value.get.return_value.execute.return_value = {
+        "labelIds": [],
+        "raw": base64.urlsafe_b64encode(message.as_bytes()).decode(),
+    }
+    monkeypatch.setattr(gmail_auth, "get_gmail_credentials", lambda: object())
+    monkeypatch.setattr(gmail_import, "build_gmail_service", lambda _: service)
+    args = ["import-linkedin-alerts", "--output", str(tmp_path / "jobs.md")]
+    if debug:
+        args.append("--debug")
+
+    assert main(args) == 1
+
+    captured = capsys.readouterr()
+    summaries = [
+        line for line in captured.err.splitlines() if line.startswith("event=parser_summary")
+    ]
+    if debug:
+        assert len(summaries) == 1
+        assert "candidates=1" in summaries[0]
+        assert "rejected_host=1" in summaries[0]
+        assert "example.com" not in summaries[0]
+        assert "private-message" not in summaries[0]
+    else:
+        assert not summaries
+
+
 def test_compare_command_still_runs_the_existing_comparison(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -191,4 +290,5 @@ def test_import_help_matches_the_runbook(
     assert error.value.code == 0
     assert "import-linkedin-alerts" in help_text
     assert "--output" in help_text
+    assert "--debug" in help_text
     assert "repository-root checklist" in help_text

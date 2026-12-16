@@ -58,10 +58,19 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Checklist output path (defaults to the repository-root checklist)",
     )
+    import_parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Print privacy-conscious import progress to standard error",
+    )
     return parser
 
 
-def _run_gmail_import(output_path: Path | None) -> int:
+def _write_import_diagnostic(event: str) -> None:
+    print(event, file=sys.stderr)
+
+
+def _run_gmail_import(output_path: Path | None, debug: bool = False) -> int:
     from roleblip.gmail.auth import (
         GmailAuthorizationError,
         get_gmail_credentials,
@@ -77,7 +86,12 @@ def _run_gmail_import(output_path: Path | None) -> int:
     try:
         credentials = get_gmail_credentials()
         service = build_gmail_service(credentials)
-        result = import_linkedin_alerts(service, checklist_path)
+        if debug:
+            result = import_linkedin_alerts(
+                service, checklist_path, diagnostic=_write_import_diagnostic
+            )
+        else:
+            result = import_linkedin_alerts(service, checklist_path)
     except (GmailAuthorizationError, GmailImportError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
@@ -102,7 +116,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "import-linkedin-alerts":
-        return _run_gmail_import(args.output)
+        return _run_gmail_import(args.output, debug=args.debug)
 
     try:
         cv_text, jd_text = load_comparison_inputs(args.cv, args.jd)

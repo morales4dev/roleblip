@@ -1,5 +1,6 @@
 import base64
 import binascii
+from collections.abc import Callable
 from dataclasses import dataclass
 from email import policy
 from email.parser import BytesParser
@@ -38,6 +39,31 @@ class GmailImportResult:
     unprocessed_message_ids: tuple[str, ...]
 
 
+@dataclass
+class _ImportProgress:
+    diagnostic: Callable[[str], None] | None = None
+    stage: str = "start"
+    listed: int = 0
+    fetched: int = 0
+    supported: int = 0
+    saved: int = 0
+    labeled: int = 0
+    unsupported: int = 0
+
+    def emit(self, event: str) -> None:
+        if self.diagnostic is not None:
+            self.diagnostic(
+                f"event={event} stage={self.stage} listed={self.listed} "
+                f"fetched={self.fetched} supported={self.supported} "
+                f"saved={self.saved} labeled={self.labeled} "
+                f"unsupported={self.unsupported}"
+            )
+
+    def start(self, stage: str) -> None:
+        self.stage = stage
+        self.emit("start")
+
+
 def build_gmail_service(credentials: Credentials) -> Resource:
     """Build a Gmail API v1 client authenticated with the supplied OAuth credentials."""
     return build(
@@ -51,10 +77,25 @@ def build_gmail_service(credentials: Credentials) -> Resource:
 def import_linkedin_alerts(
     service: Resource,
     checklist_path: Path = DEFAULT_CHECKLIST_PATH,
+    *,
+    diagnostic: Callable[[str], None] | None = None,
 ) -> GmailImportResult:
-    """Import unprocessed alerts, save deduplicated links before labeling, and return a run summary."""
-    processed_label_id = _ensure_processed_label(service)
-    message_ids = _list_unprocessed_message_ids(service)
+    """Import alerts and optionally report privacy-conscious progress."""
+    progress = _ImportProgress(diagnostic=diagnostic)
+    try:
+        result = _import_linkedin_alerts(service, checklist_path, progress)
+    except GmailImportError:
+        progress.emit("failed")
+        raise
+    progress.emit("complete")
+    return result
+
+
+def _import_linkedin_alerts(
+    service: Resource, checklist_path: Path, progress: _ImportProgress
+) -> GmailImportResult:
+    processed_label_id = _ensure_processed_label(service, progress)
+    message_ids = _list_unprocessed_message_ids(service, progress)
     processed_messages = 0
     added_jobs = 0
     ignored_messages = 0
@@ -62,12 +103,16 @@ def import_linkedin_alerts(
     unprocessed_message_ids: list[str] = []
 
     for message_id in message_ids:
+        progress.start("fetch_message")
         message = _execute_gmail_request(
             service.users()
             .messages()
             .get(userId="me", id=message_id, format="raw"),
             f"fetch Gmail message {message_id}",
         )
+        progress.fetched += 1
+        progress.emit("message_fetched")
+        progress.start("parse_message")
         label_ids = message.get("labelIds", [])
         if not isinstance(label_ids, list) or not all(
             isinstance(label_id, str) for label_id in label_ids
@@ -75,6 +120,7 @@ def import_linkedin_alerts(
             raise GmailImportError(f"Gmail message {message_id} returned invalid labels.")
         if processed_label_id in label_ids:
             already_processed_messages += 1
+            progress.emit("already_labeled")
             continue
 
         raw_message = _decode_raw_message(message_id, message.get("raw"))
@@ -82,20 +128,31 @@ def import_linkedin_alerts(
         sender = parseaddr(str(parsed_message.get("From", "")))[1].casefold()
         if sender != ALERT_SENDER:
             ignored_messages += 1
+            progress.emit("ignored_sender")
             continue
 
-        job_links = extract_job_links(raw_message)
+        progress.start("extract_links")
+        job_links = extract_job_links(raw_message, diagnostic=progress.diagnostic)
         if not job_links:
             unprocessed_message_ids.append(message_id)
+            progress.unsupported += 1
+            progress.emit("no_supported_links")
             continue
+        progress.supported += 1
+        progress.emit("supported_links_found")
 
+        progress.start("save_jobs")
         try:
-            added_jobs += append_new_jobs(checklist_path, job_links)
+            newly_added = append_new_jobs(checklist_path, job_links)
         except (OSError, ValueError) as exc:
             raise GmailImportError(
                 f"Could not save jobs from Gmail message {message_id}."
             ) from exc
+        added_jobs += newly_added
+        progress.saved += newly_added
+        progress.emit("jobs_saved")
 
+        progress.start("label_message")
         _execute_gmail_request(
             service.users()
             .messages()
@@ -107,6 +164,8 @@ def import_linkedin_alerts(
             f"apply the processed label to Gmail message {message_id}",
         )
         processed_messages += 1
+        progress.labeled += 1
+        progress.emit("message_labeled")
 
     return GmailImportResult(
         processed_messages=processed_messages,
@@ -117,7 +176,8 @@ def import_linkedin_alerts(
     )
 
 
-def _ensure_processed_label(service: Resource) -> str:
+def _ensure_processed_label(service: Resource, progress: _ImportProgress) -> str:
+    progress.start("list_labels")
     labels_response = _execute_gmail_request(
         service.users().labels().list(userId="me"),
         "list Gmail labels",
@@ -133,6 +193,7 @@ def _ensure_processed_label(service: Resource) -> str:
             return label_id
         raise GmailImportError("The processed Gmail label has no ID.")
 
+    progress.start("create_label")
     created_label = _execute_gmail_request(
         service.users()
         .labels()
@@ -152,13 +213,16 @@ def _ensure_processed_label(service: Resource) -> str:
     return label_id
 
 
-def _list_unprocessed_message_ids(service: Resource) -> list[str]:
+def _list_unprocessed_message_ids(
+    service: Resource, progress: _ImportProgress
+) -> list[str]:
     message_ids: list[str] = []
     seen_message_ids: set[str] = set()
     seen_page_tokens: set[str] = set()
     page_token: str | None = None
 
     while True:
+        progress.start("list_messages")
         request_arguments: dict[str, str] = {
             "userId": "me",
             "q": GMAIL_SEARCH_QUERY,
@@ -181,6 +245,9 @@ def _list_unprocessed_message_ids(service: Resource) -> list[str]:
             if message_id not in seen_message_ids:
                 seen_message_ids.add(message_id)
                 message_ids.append(message_id)
+                progress.listed += 1
+
+        progress.emit("page_listed")
 
         next_page_token = response.get("nextPageToken")
         if next_page_token is None:
