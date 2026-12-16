@@ -237,3 +237,118 @@ def test_jobs_repeated_across_messages_are_saved_once(tmp_path):
     assert (tmp_path / "jobs.md").read_text() == (
         "- [ ] <https://www.linkedin.com/jobs/view/123?trackingId=first>\n"
     )
+
+
+def test_diagnostics_report_pagination_and_message_outcomes_without_private_data(tmp_path):
+    events: list[str] = []
+    job_url = "https://www.linkedin.com/jobs/view/123?trackingId=private"
+    service = _service_with_label_and_pages(
+        [
+            {"messages": [{"id": "private-first"}], "nextPageToken": "next"},
+            {"messages": [{"id": "private-second"}]},
+        ],
+        [
+            {
+                "labelIds": [],
+                "raw": _encoded_message("jobalerts-noreply@linkedin.com", job_url),
+            },
+            {
+                "labelIds": [],
+                "raw": _encoded_message(
+                    "jobalerts-noreply@linkedin.com", "private email body"
+                ),
+            },
+        ],
+    )
+
+    import_linkedin_alerts(service, tmp_path / "jobs.md", diagnostic=events.append)
+
+    assert any("event=page_listed" in event and "listed=1" in event for event in events)
+    assert any("event=page_listed" in event and "listed=2" in event for event in events)
+    assert any("event=no_supported_links" in event for event in events)
+    assert "event=complete" in events[-1]
+    for field in ("listed=2", "fetched=2", "supported=1", "saved=1", "labeled=1"):
+        assert field in events[-1]
+    trace = "\n".join(events)
+    for secret in ("private-first", "private-second", "private email body", job_url):
+        assert secret not in trace
+    assert "jobalerts-noreply@linkedin.com" not in trace
+
+
+def test_diagnostics_report_partial_listing_when_next_page_fails(tmp_path):
+    events: list[str] = []
+    service = _service_with_label_and_pages(
+        [
+            {"messages": [{"id": "first"}], "nextPageToken": "next"},
+            HttpError(Mock(status=403), b"quota"),
+        ],
+        [],
+    )
+
+    with pytest.raises(GmailImportError):
+        import_linkedin_alerts(service, tmp_path / "jobs.md", diagnostic=events.append)
+
+    assert "event=failed" in events[-1]
+    assert "stage=list_messages" in events[-1]
+    assert "listed=1" in events[-1]
+    assert "fetched=0" in events[-1]
+
+
+def test_diagnostics_report_saved_progress_when_later_fetch_fails(tmp_path):
+    events: list[str] = []
+    checklist = tmp_path / "jobs.md"
+    service = _service_with_label_and_pages(
+        [{"messages": [{"id": "first"}, {"id": "failed"}]}],
+        [
+            {
+                "labelIds": [],
+                "raw": _encoded_message(
+                    "jobalerts-noreply@linkedin.com",
+                    "https://www.linkedin.com/jobs/view/123",
+                ),
+            },
+            HttpError(Mock(status=403), b"quota"),
+        ],
+    )
+
+    with pytest.raises(GmailImportError):
+        import_linkedin_alerts(service, checklist, diagnostic=events.append)
+
+    assert "event=failed" in events[-1]
+    assert "stage=fetch_message" in events[-1]
+    for field in ("listed=2", "fetched=1", "supported=1", "saved=1", "labeled=1"):
+        assert field in events[-1]
+    assert checklist.exists()
+
+
+@pytest.mark.parametrize(("stage", "saved"), [("save_jobs", 0), ("label_message", 1)])
+def test_diagnostics_distinguish_save_and_label_failures(tmp_path, stage, saved):
+    events: list[str] = []
+    service = _service_with_label_and_pages(
+        [{"messages": [{"id": "private-id"}]}],
+        [{
+            "labelIds": [],
+            "raw": _encoded_message(
+                "jobalerts-noreply@linkedin.com",
+                "https://www.linkedin.com/jobs/view/123",
+            ),
+        }],
+    )
+    if stage == "label_message":
+        service.users.return_value.messages.return_value.modify.return_value.execute.side_effect = (
+            HttpError(Mock(status=403), b"quota")
+        )
+
+    with patch(
+        "roleblip.gmail.importer.append_new_jobs",
+        side_effect=ChecklistStorageError("private path") if stage == "save_jobs" else None,
+        return_value=1,
+    ):
+        with pytest.raises(GmailImportError):
+            import_linkedin_alerts(service, tmp_path / "jobs.md", diagnostic=events.append)
+
+    assert "event=failed" in events[-1]
+    assert f"stage={stage}" in events[-1]
+    assert f"saved={saved}" in events[-1]
+    assert "labeled=0" in events[-1]
+    assert "private" not in "\n".join(events)
