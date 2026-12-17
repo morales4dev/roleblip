@@ -156,6 +156,7 @@ activemq-data/
 .gmail-client.json
 .gmail-token.json
 .linkedin-jobs.md
+/datasets/cache/
 env/
 venv/
 ENV/

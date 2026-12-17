@@ -63,10 +63,19 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print privacy-conscious import progress to standard error",
     )
+    job_parser = subparsers.add_parser("parse-jobs", help="Parse pending imported LinkedIn job links")
+    job_parser.add_argument("--input", required=True, type=Path, help="Importer checklist path")
+    job_parser.add_argument("--output", required=True, type=Path, help="Cumulative JSON output path")
+    job_parser.add_argument(
+        "--batch-size", type=int, default=10, help="URLs per batch, from 1 to 10 (default: 10)"
+    )
+    job_parser.add_argument(
+        "--cache-dir", type=Path, help="HTML cache folder (default: repository-root datasets/cache)"
+    )
     return parser
 
 
-def _write_import_diagnostic(event: str) -> None:
+def _write_diagnostic(event: str) -> None:
     print(event, file=sys.stderr)
 
 
@@ -88,7 +97,7 @@ def _run_gmail_import(output_path: Path | None, debug: bool = False) -> int:
         service = build_gmail_service(credentials)
         if debug:
             result = import_linkedin_alerts(
-                service, checklist_path, diagnostic=_write_import_diagnostic
+                service, checklist_path, diagnostic=_write_diagnostic
             )
         else:
             result = import_linkedin_alerts(service, checklist_path)
@@ -110,6 +119,31 @@ def _run_gmail_import(output_path: Path | None, debug: bool = False) -> int:
     return 1 if result.unprocessed_message_ids else 0
 
 
+def _run_job_parse(
+    input_path: Path, output_path: Path, batch_size: int, cache_dir: Path | None
+) -> int:
+    from roleblip.files import FileStorageError
+    from roleblip.gmail.checklist import ChecklistStorageError
+    from roleblip.linkedin import ParseInputError, parse_jobs
+
+    try:
+        result = parse_jobs(
+            input_path, output_path, batch_size=batch_size, cache_dir=cache_dir,
+            diagnostic=_write_diagnostic,
+        )
+    except ParseInputError as error:
+        _write_diagnostic(f"event=run_failed kind=input detail={str(error)!r}")
+        return 2
+    except (FileStorageError, ChecklistStorageError) as error:
+        _write_diagnostic(f"event=run_failed kind=storage detail={str(error)!r}")
+        return 1
+    print(
+        f"Attempted {result.attempted}; saved {result.saved}; failed {result.failed}; "
+        f"skipped {result.skipped}; reconciled {result.reconciled}. Output: {output_path}"
+    )
+    return 1 if result.failed else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the RoleBlip CLI."""
     parser = _build_parser()
@@ -117,6 +151,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "import-linkedin-alerts":
         return _run_gmail_import(args.output, debug=args.debug)
+    if args.command == "parse-jobs":
+        return _run_job_parse(args.input, args.output, args.batch_size, args.cache_dir)
 
     try:
         cv_text, jd_text = load_comparison_inputs(args.cv, args.jd)

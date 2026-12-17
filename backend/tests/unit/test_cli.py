@@ -1,4 +1,5 @@
 import base64
+import json
 from email.message import EmailMessage
 from pathlib import Path
 from unittest.mock import Mock
@@ -7,6 +8,66 @@ import pytest
 from googleapiclient.errors import HttpError
 
 from roleblip.cli import InputError, load_comparison_inputs, main
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_parse_command_persists_validated_results_and_reports_failures(
+    tmp_path, monkeypatch, response_factory, capsys, valid,
+):
+    from roleblip.linkedin import job_parser
+
+    checklist = tmp_path / "jobs.md"
+    output = tmp_path / "jobs.json"
+    checklist.write_text("- [ ] <https://www.linkedin.com/comm/jobs/view/123?private=tracking>\n")
+    monkeypatch.setattr(
+        job_parser.requests, "get",
+        lambda *args, **kwargs: response_factory(html=None if valid else "<div>changed</div>"),
+    )
+
+    exit_code = main([
+        "parse-jobs", "--input", str(checklist), "--output", str(output),
+        "--cache-dir", str(tmp_path / "cache"), "--batch-size", "1",
+    ])
+
+    captured = capsys.readouterr()
+    assert exit_code == (0 if valid else 1)
+    assert ("- [x]" if valid else "- [e]") in checklist.read_text()
+    assert len(json.loads(output.read_text())) == (1 if valid else 0)
+    assert "event=run_complete" in captured.err
+    assert "private=tracking" not in captured.err
+    assert str(output) in captured.out
+
+
+@pytest.mark.parametrize("size", ["0", "11"])
+def test_parse_command_rejects_configuration_before_io(tmp_path, size, capsys):
+    exit_code = main([
+        "parse-jobs", "--input", str(tmp_path / "missing.md"),
+        "--output", str(tmp_path / "jobs.json"), "--batch-size", size,
+    ])
+
+    assert exit_code == 2
+    assert "event=run_failed" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_parse_command_reports_fatal_storage_failure(tmp_path, monkeypatch, response_factory, capsys):
+    from roleblip.files import FileStorageError
+    from roleblip.linkedin import job_parser
+    from roleblip.linkedin.storage import JobStore
+
+    checklist = tmp_path / "jobs.md"
+    checklist.write_text("- [ ] <https://www.linkedin.com/comm/jobs/view/123>\n")
+    monkeypatch.setattr(job_parser.requests, "get", lambda *args, **kwargs: response_factory())
+    monkeypatch.setattr(JobStore, "save_record", Mock(side_effect=FileStorageError("disk failure")))
+
+    exit_code = main([
+        "parse-jobs", "--input", str(checklist), "--output", str(tmp_path / "jobs.json"),
+        "--cache-dir", str(tmp_path / "cache"),
+    ])
+
+    assert exit_code == 1
+    assert "event=run_failed" in capsys.readouterr().err
+    assert "- [ ]" in checklist.read_text()
 
 
 def _write_inputs(
