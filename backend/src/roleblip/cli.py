@@ -125,6 +125,7 @@ def _run_job_parse(
     from roleblip.files import FileStorageError
     from roleblip.gmail.checklist import ChecklistStorageError
     from roleblip.linkedin import ParseInputError, parse_jobs
+    from roleblip.util.capture_page import PageCaptureError
 
     try:
         result = parse_jobs(
@@ -134,6 +135,9 @@ def _run_job_parse(
     except ParseInputError as error:
         _write_diagnostic(f"event=run_failed kind=input detail={str(error)!r}")
         return 2
+    except PageCaptureError as error:
+        _write_diagnostic(f"event=run_failed kind=browser detail={str(error)!r}")
+        return 1
     except (FileStorageError, ChecklistStorageError) as error:
         _write_diagnostic(f"event=run_failed kind=storage detail={str(error)!r}")
         return 1

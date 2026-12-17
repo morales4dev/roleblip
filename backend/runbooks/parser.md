@@ -4,12 +4,14 @@
 
 Turn imported checklist links into validated `JobDescription` records. Source
 extraction preserves the parser2 spike's behavior; production code lives in
-`roleblip.linkedin.job_parser` and `roleblip.linkedin.batch_processor`.
+`roleblip.linkedin.page_fetcher`, `roleblip.linkedin.job_parser`, and
+`roleblip.linkedin.batch_processor`.
 
 ## Invocation
 
 Use the backend uv environment. No model or Gmail credentials are needed: this
-operation reads the importer checklist and fetches LinkedIn guest job pages.
+operation reads the importer checklist and captures LinkedIn job pages with
+Playwright and the installed Google Chrome browser.
 The input file and the output's parent directory must already exist.
 
 From `backend/`:
@@ -22,6 +24,12 @@ uv run --locked roleblip parse-jobs --input /path/to/alerts.md --output /path/to
 `--input` and `--output` are required. `--batch-size` accepts integers 1-10 and
 defaults to 10. See `roleblip parse-jobs --help`. This is a deliberately slow,
 blocking operation; do not launch it expecting an immediate result.
+
+Playwright is installed as a backend runtime dependency by `uv sync --locked`.
+Google Chrome must be installed separately. Capture runs headed and reuses a
+persistent profile at `./perfil_chrome_linkedin`, relative to the process working
+directory. Git ignores this local session directory; do not commit or share it,
+and do not run concurrent parser processes using the same profile.
 
 Python scripts use the same operation:
 
@@ -41,7 +49,8 @@ print(result.attempted, result.saved, result.failed, result.skipped, result.reco
 ```
 
 Omit `cache_dir` to use the repository-root default. Script callers handle
-`ParseInputError`, `FileStorageError`, and `ChecklistStorageError` explicitly.
+`ParseInputError`, `PageCaptureError`, `FileStorageError`, and
+`ChecklistStorageError` explicitly.
 The optional diagnostic callback receives structured events; without one, the
 operation uses Python logging. Importing the package does not run the operation.
 
@@ -72,8 +81,8 @@ non-whitespace text. Otherwise it returns **KO**. Optional source text can be nu
 criteria can be empty. No category, affinity, or other enrichment is generated.
 
 OK results become `[x]` only after durable output storage. KO results become `[e]`
-and retain their fetched HTML. A failure before semantic validation is also an
-explicit job error, not a successful empty record.
+and retain their cached HTML. A capture or parsing failure is an explicit job
+error, not a successful empty record.
 
 ## Checklist states
 
@@ -99,14 +108,18 @@ the final JSON. The default cache folder is Git-ignored; do not commit custom
 cache/output locations containing private data.
 
 For a pending job, the operation first checks the successful JSON records, then
-cached HTML, and only then fetches LinkedIn. A saved record is reconciled to `[x]`
-without fetching or parsing. Cached HTML can be processed locally without a fetch.
+cached HTML, and captures only cache misses. A saved record is reconciled to `[x]`
+without capture or parsing. The fetcher receives all eligible URLs once, returns
+ordered per-job outcomes, and the parser processes ready pages from disk only
+after the capture phase has finished.
 
-Fetched job-page HTML is durably written **before extraction** and retained after
-extraction/semantic failure, including changed markup. Known HTTP error and login
-responses are not accepted as job pages. Unknown HTTP-200 HTML may be retained as
-raw investigation material; cache presence does not establish semantic success.
-There is no automatic cache expiry or deletion.
+Each newly captured job-page HTML file is durably written **before the fetcher
+continues to the next URL** and retained after extraction/semantic failure,
+including changed markup. Known HTTP error and login responses are not accepted
+as job pages. The final LinkedIn URL must identify the requested numeric job ID;
+a redirect to a different or unrecognized job path is a capture failure and is
+not cached. Cache presence does not establish semantic success. There is no
+automatic cache expiry or deletion.
 
 Each accepted job is added to the existing JSON array by job ID. Previous records
 and any already stored additional fields remain unchanged. The complete accumulated
@@ -126,37 +139,43 @@ it.
 
 If interrupted after saving HTML, restarting a still-pending job uses that local
 page. If interrupted after saving JSON but before updating the checklist, restarting
-reconciles `[x]` without extraction or HTTP. A crash before the first durable response
-write can still require a fetch; one after extraction but before JSON commit can
-require local extraction from cached HTML. Hardware failure, external deletion,
-and competing writers are not covered by an absolute no-loss guarantee.
+reconciles `[x]` without extraction or capture. A crash before the first durable
+page write can still require a new capture; one after extraction but before JSON
+commit can require local extraction from cached HTML. Hardware failure, external
+deletion, and competing writers are not covered by an absolute no-loss guarantee.
 
-## Parser-owned pacing and HTTP failures
+## Capture pacing and HTTP failures
 
-`roleblip.linkedin.job_parser.parse_job_batch(urls, store, diagnostic=...)` yields
-individual outcomes from an ordered list of at most ten URLs. The outer processor
-handles each outcome before asking for the next, so storage precedes further
-requests. Merely importing these modules does not fetch jobs or sleep.
+The batch processor calls the LinkedIn page fetcher once with all selected URLs.
+The fetcher divides them into ordered batches of at most ten and captures cache
+misses sequentially using one persistent Chrome context and one page. Cached pages
+are reused without navigation. It returns one outcome per selected job; the
+orchestrator verifies the complete ordered outcome-ID list before parsing or
+committing any job. Only then does it call the single-job parser for ready pages.
+Merely importing these modules does not launch a browser or sleep.
 
-Between URLs in the same batch, the parser waits a fresh random **1-4 minutes**
-(60-240 seconds), without shuffling or occasional extra breaks. There is no normal
-per-URL pause after a batch's final URL.
+Between URLs in the same batch, the fetcher waits a fresh random **1-4 minutes**
+(60-240 seconds), without shuffling or occasional extra breaks. It waits a separate
+random **5-45 minutes** (300-2700 seconds) between batches. There is no normal
+per-URL pause after a batch's final URL or after the final batch.
 
-On HTTP 429, the attempted job becomes `[e]`. After its state is saved, the parser
-waits a fresh random **15-30 minutes** (900-1800 seconds), or longer if required by a
-valid `Retry-After` delay/date, then proceeds without retrying it. An invalid header
-is reported and the random cooldown is used. This cooldown also applies to the last
-attempted job. Normal within/between-batch pauses remain separate and additive where
-applicable. Other request/extraction/validation failures become reported `[e]`
-outcomes; storage failures remain fatal.
+On HTTP 429, the fetcher waits a fresh random **15-30 minutes** (900-1800 seconds),
+or longer if required by a valid `Retry-After` delay/date, before continuing without
+retrying that job in the same invocation. An invalid header is reported and the
+random cooldown is used. After all capture outcomes return, the orchestrator marks
+the rate-limited job `[e]`. Therefore, if the process is interrupted during that
+cooldown, the checklist entry remains `[ ]` and can be attempted in a later run.
+This cooldown also applies to the final rate-limited job. Normal pacing pauses are
+separate and additive where applicable. Other capture/extraction/validation failures
+become reported `[e]` outcomes; storage and browser-startup failures stop the run.
 
 Pacing does not guarantee that LinkedIn will allow access.
 
 ## Outer batches and stopping
 
-The batch processor selects pending entries from the bottom and passes ordered URL
-lists to the parser. Between batches it waits a fresh random **5-45 minutes**
-(300-2700 seconds), with no normal pause after the final batch.
+The batch processor selects pending entries from the bottom and passes all selected
+URLs to the fetcher once. The fetcher applies the configured batch size and between-
+batch pauses internally. The parser is called only after this capture phase returns.
 
 Each invocation attempts at most **100 jobs**, including failures and local
 extraction from cached pages. Reconciliation of already saved records is not an
@@ -165,9 +184,9 @@ invocation become `[-]`. Existing failed/completed/skipped states stay untouched
 An interruption or storage failure does not mark unattempted jobs `[-]`.
 
 With 100 attempts and the default ten batches, there are 90 per-URL pauses and nine
-between-batch pauses: **135-765 minutes of normal waiting alone**, plus HTTP work
-and any 429 cooldowns. The configured batch size changes the number of pauses,
-not the fixed 100-attempt cap.
+between-batch pauses: **135-765 minutes of normal waiting alone**, plus browser
+navigation and any 429 cooldowns. The configured batch size changes the number of
+pauses, not the fixed 100-attempt cap.
 
 ## Reports and exit status
 

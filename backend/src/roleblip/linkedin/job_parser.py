@@ -1,42 +1,26 @@
 """Extract LinkedIn source content without import-time side effects."""
 
 import logging
-import math
-import random
 import re
-import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
-from email.utils import parsedate_to_datetime
-from urllib.parse import urlsplit
 
-import requests
 from bs4 import BeautifulSoup
 
-from roleblip.gmail.links import LinkedInJobLink, parse_linkedin_job_url
+from roleblip.files import FileStorageError
 from roleblip.linkedin.models import LinkedInJobContent, validate_job_content
 from roleblip.linkedin.storage import JobStore
-from roleblip.util.capture_page import capture_page
 
 _LOGGER = logging.getLogger(__name__)
-_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-        " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-}
 
 
 @dataclass(frozen=True)
 class JobParseOutcome:
-    """Yield accepted content or an explicit failure before processing another URL."""
+    """Represent parsed job content or an explicit extraction failure."""
 
     job_id: str
     content: LinkedInJobContent | None = None
     error: str | None = None
-    rate_limited: bool = False
-    retry_after_seconds: float = 0.0
 
 
 def report_event(
@@ -97,63 +81,17 @@ def extract_job_content(job_id: str, html: str) -> LinkedInJobContent:
     )
 
 
-def _retry_after_seconds(value: str | None, diagnostic: Callable[[str], None] | None) -> float:
-    if value is None:
-        return 0.0
-    try:
-        if re.fullmatch(r"[0-9]+", value.strip()):
-            delay = float(value)
-        else:
-            deadline = parsedate_to_datetime(value)
-            if deadline.tzinfo is None:
-                raise ValueError("HTTP date has no timezone.")
-            delay = max(0.0, deadline.timestamp() - time.time())
-        if not math.isfinite(delay):
-            raise ValueError("Non-finite retry deadline.")
-        return delay
-    except (ValueError, TypeError, OverflowError):
-        report_event("event=retry_after_invalid policy=random_cooldown", diagnostic, error=True)
-        return 0.0
-
-
-def _parse_one(
-    link: LinkedInJobLink, store: JobStore, diagnostic: Callable[[str], None] | None
+def parse_job(
+    job_id: str,
+    store: JobStore,
+    *,
+    diagnostic: Callable[[str], None] | None = None,
 ) -> JobParseOutcome:
-    job_id = link.job_id
-    job_description_url = f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
+    """Parse one job from its already cached HTML without network access."""
     html = store.read_page(job_id)
     if html is None:
-        # try:
-
-        #     response = requests.get(
-        #         job_description_url,
-        #         headers=_HEADERS,
-        #         timeout=15,
-        #     )
-        #     if response.status_code == 429:
-        #         return JobParseOutcome(
-        #             job_id, error="http_429", rate_limited=True,
-        #             retry_after_seconds=_retry_after_seconds(response.headers.get("Retry-After"), diagnostic),
-        #         )
-        #     response.raise_for_status()
-        # except requests.RequestException as error:
-        #     return JobParseOutcome(job_id, error=f"request_{type(error).__name__}")
-
-        # final_url = urlsplit(response.url)
-        # blocked_paths = ("/login", "/uas/login", "/checkpoint", "/authwall")
-        # if final_url.hostname not in {"linkedin.com", "www.linkedin.com"} or any(
-        #     final_url.path.startswith(path) for path in blocked_paths
-        # ):
-        #     return JobParseOutcome(job_id, error="unexpected_response_destination")
-        # html = response.text
-        html = capture_page(job_description_url)
-
-        if BeautifulSoup(html, "html.parser").find("input", attrs={"type": "password"}) is not None:
-            return JobParseOutcome(job_id, error="login_response")
-        store.save_page(job_id, html)
-        report_event(f"event=page_cached job_id={job_id}", diagnostic)
-    else:
-        report_event(f"event=page_reused job_id={job_id}", diagnostic)
+        raise FileStorageError(f"Cached page for job {job_id} is missing.")
+    report_event(f"event=page_reused job_id={job_id}", diagnostic)
     try:
         content = extract_job_content(job_id, html)
     except (ValueError, TypeError) as error:
@@ -166,37 +104,5 @@ def _parse_one(
             if not getattr(content, field) or not getattr(content, field).strip()
         ]
         return JobParseOutcome(job_id, error=f"semantic_KO_missing_{','.join(missing)}")
+    report_event(f"event=job_parsed job_id={job_id} status=OK", diagnostic)
     return JobParseOutcome(job_id, content=content)
-
-
-def parse_job_batch(
-    urls: Sequence[str], store: JobStore, *, diagnostic: Callable[[str], None] | None = None
-) -> Iterator[JobParseOutcome]:
-    """Process up to ten ordered URLs, yielding before cooldowns or further requests."""
-    if len(urls) > 10:
-        raise ValueError("A parser batch cannot contain more than ten URLs.")
-    links: list[LinkedInJobLink] = []
-    for url in urls:
-        link = parse_linkedin_job_url(url)
-        if link is None:
-            raise ValueError("Batch contains an unsupported LinkedIn job URL.")
-        if link.job_id not in store.saved_ids:
-            links.append(link)
-        else:
-            report_event(f"event=job_reused job_id={link.job_id}", diagnostic)
-    for index, link in enumerate(links):
-        outcome = _parse_one(link, store, diagnostic)
-        report_event(
-            f"event=job_parsed job_id={link.job_id} status={'KO' if outcome.error else 'OK'}"
-            + (f" reason={outcome.error}" if outcome.error else ""),
-            diagnostic, error=outcome.error is not None,
-        )
-        yield outcome
-        if outcome.rate_limited:
-            delay = max(random.uniform(900, 1800), outcome.retry_after_seconds)
-            report_event(f"event=cooldown kind=rate_limit seconds={delay:.3f}", diagnostic)
-            time.sleep(delay)
-        if index + 1 < len(links):
-            delay = random.uniform(60, 240)
-            report_event(f"event=cooldown kind=between_urls seconds={delay:.3f}", diagnostic)
-            time.sleep(delay)

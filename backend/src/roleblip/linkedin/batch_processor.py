@@ -14,7 +14,7 @@ from roleblip.gmail.checklist import (
     update_checklist_states,
     write_checklist,
 )
-from roleblip.linkedin import job_parser
+from roleblip.linkedin import job_parser, page_fetcher
 from roleblip.linkedin.models import JobDescription
 from roleblip.linkedin.storage import DEFAULT_CACHE_DIR, JobStore
 
@@ -133,35 +133,47 @@ def parse_jobs(
         f"event=run_started pending={len(state.pending)} reconciled={state.reconciled}", diagnostic
     )
     selected = state.pending[:100]
-    entry_by_id = {entry.job_link.job_id: entry for entry in selected}
     attempted = saved = failed = 0
-    for start in range(0, len(selected), options.batch_size):
-        batch = selected[start:start + options.batch_size]
-        job_parser.report_event(
-            f"event=batch_started batch={start // options.batch_size + 1} jobs={len(batch)}", diagnostic
-        )
-        for outcome in job_parser.parse_job_batch(
-            [entry.job_link.url for entry in batch], store, diagnostic=diagnostic
-        ):
-            attempted += 1
-            if outcome.error is not None:
+    fetcher = page_fetcher.LinkedInPageFetcher(
+        store,
+        batch_size=options.batch_size,
+        diagnostic=diagnostic,
+    )
+    capture_outcomes = fetcher.fetch([entry.job_link for entry in selected])
+    if len(capture_outcomes) != len(selected):
+        raise RuntimeError("Fetcher did not return one outcome for every selected job.")
+    selected_ids = [entry.job_link.job_id for entry in selected]
+    outcome_ids = [outcome.job_id for outcome in capture_outcomes]
+    if outcome_ids != selected_ids:
+        raise RuntimeError("Fetcher outcomes did not preserve job identity and order.")
+
+    for entry, capture in zip(selected, capture_outcomes, strict=True):
+        job_id = entry.job_link.job_id
+        attempted += 1
+        if not isinstance(capture, page_fetcher.PageReady):
+            failed += 1
+            mark = "e"
+        else:
+            parsed = job_parser.parse_job(job_id, store, diagnostic=diagnostic)
+            if parsed.error is not None:
                 failed += 1
                 mark = "e"
+                job_parser.report_event(
+                    f"event=job_parsed job_id={job_id} status=KO reason={parsed.error}",
+                    diagnostic,
+                    error=True,
+                )
             else:
-                if outcome.content is None:
+                if parsed.content is None:
                     raise RuntimeError("Parser returned success without job content.")
-                store.save_record(JobDescription(source_content=outcome.content))
+                store.save_record(JobDescription(source_content=parsed.content))
                 saved += 1
                 mark = "x"
-            _persist_states(options.input_path, state, {entry_by_id[outcome.job_id].line_index: mark})
-            job_parser.report_event(
-                f"event=job_committed job_id={outcome.job_id} state={mark}"
-                f" attempted={attempted} saved={saved} failed={failed}", diagnostic,
-            )
-        if start + options.batch_size < len(selected):
-            delay = job_parser.random.uniform(300, 2700)
-            job_parser.report_event(f"event=cooldown kind=between_batches seconds={delay:.3f}", diagnostic)
-            job_parser.time.sleep(delay)
+        _persist_states(options.input_path, state, {entry.line_index: mark})
+        job_parser.report_event(
+            f"event=job_committed job_id={job_id} state={mark}"
+            f" attempted={attempted} saved={saved} failed={failed}", diagnostic,
+        )
     skipped = 0
     if attempted == 100 and len(state.pending) > 100:
         skipped_entries = state.pending[100:]

@@ -14,15 +14,21 @@ from roleblip.cli import InputError, load_comparison_inputs, main
 def test_parse_command_persists_validated_results_and_reports_failures(
     tmp_path, monkeypatch, response_factory, capsys, valid,
 ):
-    from roleblip.linkedin import job_parser
+    from roleblip.linkedin import page_fetcher
+    from roleblip.util.capture_page import PageCaptureOutcome
 
     checklist = tmp_path / "jobs.md"
     output = tmp_path / "jobs.json"
     checklist.write_text("- [ ] <https://www.linkedin.com/comm/jobs/view/123?private=tracking>\n")
-    monkeypatch.setattr(
-        job_parser.requests, "get",
-        lambda *args, **kwargs: response_factory(html=None if valid else "<div>changed</div>"),
-    )
+
+    def capture(urls):
+        for url in urls:
+            html = response_factory(url=url).text if valid else "<div>changed</div>"
+            yield PageCaptureOutcome(
+                url=url, html=html, status_code=200, final_url=url
+            )
+
+    monkeypatch.setattr(page_fetcher, "capture_pages", capture)
 
     exit_code = main([
         "parse-jobs", "--input", str(checklist), "--output", str(output),
@@ -52,12 +58,20 @@ def test_parse_command_rejects_configuration_before_io(tmp_path, size, capsys):
 
 def test_parse_command_reports_fatal_storage_failure(tmp_path, monkeypatch, response_factory, capsys):
     from roleblip.files import FileStorageError
-    from roleblip.linkedin import job_parser
+    from roleblip.linkedin import page_fetcher
     from roleblip.linkedin.storage import JobStore
+    from roleblip.util.capture_page import PageCaptureOutcome
 
     checklist = tmp_path / "jobs.md"
     checklist.write_text("- [ ] <https://www.linkedin.com/comm/jobs/view/123>\n")
-    monkeypatch.setattr(job_parser.requests, "get", lambda *args, **kwargs: response_factory())
+
+    def capture(urls):
+        for url in urls:
+            yield PageCaptureOutcome(
+                url=url, html=response_factory(url=url).text, status_code=200, final_url=url
+            )
+
+    monkeypatch.setattr(page_fetcher, "capture_pages", capture)
     monkeypatch.setattr(JobStore, "save_record", Mock(side_effect=FileStorageError("disk failure")))
 
     exit_code = main([
