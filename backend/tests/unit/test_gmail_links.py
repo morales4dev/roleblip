@@ -7,11 +7,11 @@ JOB_LINK_BASE_URL = "https://www.linkedin.com/comm/jobs/view"
 def test_extracts_plain_and_html_links_and_deduplicates_by_job_id():
     message = EmailMessage()
     message.set_content(
-        "New job: JOB_LINK_BASE_URL/123?trackingId=plain&refId=one"
+        f"New job: {JOB_LINK_BASE_URL}/123?trackingId=plain&refId=one"
     )
     message.add_alternative(
-        '<a href=f"{JOB_LINK_BASE_URL}/123?trackingId=html&amp;refId=two">same</a>'
-        '<a href=f"{JOB_LINK_BASE_URL}/456?trackingId=other">another</a>',
+        f'<a href="{JOB_LINK_BASE_URL}/123?trackingId=html&amp;refId=two">same</a>'
+        f'<a href="{JOB_LINK_BASE_URL}/456?trackingId=other">another</a>',
         subtype="html",
     )
 
@@ -32,7 +32,7 @@ def test_extracts_plain_and_html_links_and_deduplicates_by_job_id():
 def test_extracts_html_entities_in_link_targets():
     message = EmailMessage()
     message.set_content(
-        '<a href=f"{JOB_LINK_BASE_URL}/987?trackingId=a&amp;b=c">job</a>',
+        f'<a href="{JOB_LINK_BASE_URL}/987?trackingId=a&amp;b=c">job</a>',
         subtype="html",
     )
 
@@ -70,16 +70,16 @@ def test_message_without_supported_links_returns_empty_list():
 def test_parser_diagnostics_count_candidates_and_rejections_without_private_data():
     message = EmailMessage()
     message.set_content(
-        "Private body https://www.linkedin.com/jobs/view/123?tracking=private "
+        f"Private body {JOB_LINK_BASE_URL}/123?tracking=private "
         "https://www.linkedin.com/jobs/collections/recommended"
     )
     message.add_alternative(
-        '<a href=f"{JOB_LINK_BASE_URL}/123">duplicate</a>'
+        f'<a href="{JOB_LINK_BASE_URL}/123">duplicate</a>'
         '<a href="ftp://www.linkedin.com/jobs/view/123">scheme</a>'
         '<a href="https://private.example/jobs/view/123">host</a>'
         '<a href="https://user:secret@www.linkedin.com/jobs/view/123">authority</a>'
         '<a href="https://[broken">malformed</a>'
-        '<a href=f"{JOB_LINK_BASE_URL}/not-a-number">path</a>',
+        f'<a href="{JOB_LINK_BASE_URL}/not-a-number">path</a>',
         subtype="html",
     )
     events: list[str] = []

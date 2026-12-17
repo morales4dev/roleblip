@@ -44,7 +44,7 @@ The utility SHALL extract each LinkedIn job-view URL and numeric job ID from a s
 - **THEN** it reports the message as unprocessed and does not add the processed label
 
 ### Requirement: Maintain a deduplicated local checklist
-The utility SHALL save each newly discovered job as an unchecked Markdown checklist entry in a local file and deduplicate jobs by LinkedIn job ID.
+The utility SHALL save each newly discovered job as an unchecked Markdown checklist entry in a local file and deduplicate jobs by LinkedIn job ID. It SHALL recognize and preserve pending `[ ]`, completed `[x]` or `[X]`, failed `[e]`, and skipped `[-]` states without resetting parser progress.
 
 #### Scenario: Job is new
 - **WHEN** an extracted job ID is absent from the checklist
@@ -57,6 +57,15 @@ The utility SHALL save each newly discovered job as an unchecked Markdown checkl
 #### Scenario: Duplicate links occur within an alert
 - **WHEN** an alert contains multiple links for the same job ID
 - **THEN** the checklist contains only one new entry for that job ID
+
+#### Scenario: Parser has marked a job as failed or skipped
+- **WHEN** an imported alert refers to an existing job marked `[e]` or `[-]`
+- **THEN** the utility recognizes that job as already present without rejecting the checklist
+- **AND** it preserves the original state and URL rather than making the job pending again
+
+#### Scenario: Completed entry uses uppercase checked state
+- **WHEN** an existing job uses `[X]` rather than `[x]`
+- **THEN** the utility continues to recognize and preserve that completed entry
 
 ### Requirement: Label only after successful storage
 The utility SHALL apply its processed label to a message only after every job extracted from that message is already present in the checklist or has been saved successfully.
