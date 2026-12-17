@@ -15,8 +15,8 @@ The input file and the output's parent directory must already exist.
 From `backend/`:
 
 ```bash
-uv run --locked roleblip parse-jobs --input /path/to/jobs.md --output /path/to/jobs.json
-uv run --locked roleblip parse-jobs --input /path/to/jobs.md --output /path/to/jobs.json --batch-size 10 --cache-dir /path/to/cache
+uv run --locked roleblip parse-jobs --input /path/to/alerts.md --output /path/to/jobs.json
+uv run --locked roleblip parse-jobs --input /path/to/alerts.md --output /path/to/jobs.json --batch-size 10 --cache-dir /path/to/cache
 ```
 
 `--input` and `--output` are required. `--batch-size` accepts integers 1-10 and
@@ -31,7 +31,7 @@ from pathlib import Path
 from roleblip.linkedin import parse_jobs
 
 result = parse_jobs(
-    input_path=Path("/path/to/jobs.md"),
+    input_path=Path("/path/to/alerts.md"),
     output_path=Path("/path/to/jobs.json"),
     batch_size=10,
     cache_dir=Path("/path/to/cache"),

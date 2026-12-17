@@ -1,0 +1,1 @@
+uv run roleblip parse-jobs --input /home/morales4dev/wsTakeoff/roleblip/datasets/alerts.md --output /home/morales4dev/wsTakeoff/roleblip/datasets/jobs.json --batch-size 10 --cache-dir /home/morales4dev/wsTakeoff/roleblip/datasets/cache/

@@ -6,13 +6,11 @@ from typing import Sequence
 from urllib.parse import urlsplit
 
 
-def capture_page(url: str, output_path: Path) -> Path:
+def capture_page(url: str) -> Path:
     """Open a URL in Chromium and save the rendered HTML."""
     parsed_url = urlsplit(url)
     if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
         raise ValueError("URL must be an absolute http or https URL")
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
 
     from playwright.sync_api import sync_playwright
 
@@ -25,6 +23,13 @@ def capture_page(url: str, output_path: Path) -> Path:
         finally:
             browser.close()
 
+    return html
+
+
+def save_page(url: str, output_path: Path) -> Path:
+    """Open a URL in Chromium and save the rendered HTML."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    html = capture_page(url)
     output_path.write_text(html, encoding="utf-8")
     return output_path
 

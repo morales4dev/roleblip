@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 from roleblip.gmail.links import LinkedInJobLink, parse_linkedin_job_url
 from roleblip.linkedin.models import LinkedInJobContent, validate_job_content
 from roleblip.linkedin.storage import JobStore
+from roleblip.util.capture_page import capture_page
 
 _LOGGER = logging.getLogger(__name__)
 _HEADERS = {
@@ -119,29 +120,34 @@ def _parse_one(
     link: LinkedInJobLink, store: JobStore, diagnostic: Callable[[str], None] | None
 ) -> JobParseOutcome:
     job_id = link.job_id
+    job_description_url = f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
     html = store.read_page(job_id)
     if html is None:
-        try:
-            response = requests.get(
-                f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}",
-                headers=_HEADERS,
-                timeout=15,
-            )
-            if response.status_code == 429:
-                return JobParseOutcome(
-                    job_id, error="http_429", rate_limited=True,
-                    retry_after_seconds=_retry_after_seconds(response.headers.get("Retry-After"), diagnostic),
-                )
-            response.raise_for_status()
-        except requests.RequestException as error:
-            return JobParseOutcome(job_id, error=f"request_{type(error).__name__}")
-        final_url = urlsplit(response.url)
-        blocked_paths = ("/login", "/uas/login", "/checkpoint", "/authwall")
-        if final_url.hostname not in {"linkedin.com", "www.linkedin.com"} or any(
-            final_url.path.startswith(path) for path in blocked_paths
-        ):
-            return JobParseOutcome(job_id, error="unexpected_response_destination")
-        html = response.text
+        # try:
+
+        #     response = requests.get(
+        #         job_description_url,
+        #         headers=_HEADERS,
+        #         timeout=15,
+        #     )
+        #     if response.status_code == 429:
+        #         return JobParseOutcome(
+        #             job_id, error="http_429", rate_limited=True,
+        #             retry_after_seconds=_retry_after_seconds(response.headers.get("Retry-After"), diagnostic),
+        #         )
+        #     response.raise_for_status()
+        # except requests.RequestException as error:
+        #     return JobParseOutcome(job_id, error=f"request_{type(error).__name__}")
+
+        # final_url = urlsplit(response.url)
+        # blocked_paths = ("/login", "/uas/login", "/checkpoint", "/authwall")
+        # if final_url.hostname not in {"linkedin.com", "www.linkedin.com"} or any(
+        #     final_url.path.startswith(path) for path in blocked_paths
+        # ):
+        #     return JobParseOutcome(job_id, error="unexpected_response_destination")
+        # html = response.text
+        html = capture_page(job_description_url)
+
         if BeautifulSoup(html, "html.parser").find("input", attrs={"type": "password"}) is not None:
             return JobParseOutcome(job_id, error="login_response")
         store.save_page(job_id, html)

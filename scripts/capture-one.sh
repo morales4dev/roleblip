@@ -1,0 +1,1 @@
+python /home/morales4dev/wsTakeoff/roleblip/backend/src/roleblip/util/capture_page.py "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4503209453" --output "/home/morales4dev/wsTakeoff/roleblip/site/4503209453.htm"

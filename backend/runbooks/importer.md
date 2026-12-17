@@ -31,8 +31,8 @@ From `backend/`:
 
 ```bash
 uv run --locked roleblip import-linkedin-alerts
-uv run --locked roleblip import-linkedin-alerts --output /path/to/jobs.md
-uv run --locked roleblip import-linkedin-alerts --output /path/to/jobs.md --debug
+uv run --locked roleblip import-linkedin-alerts --output /path/to/alerts.md
+uv run --locked roleblip import-linkedin-alerts --output /path/to/alerts.md --debug
 ```
 
 Default output: repository-root `.linkedin-jobs.md`. Explicit relative paths are
@@ -54,7 +54,7 @@ from roleblip.gmail.importer import build_gmail_service, import_linkedin_alerts
 
 credentials = get_gmail_credentials()
 service = build_gmail_service(credentials)
-result = import_linkedin_alerts(service, Path("/path/to/jobs.md"))
+result = import_linkedin_alerts(service, Path("/path/to/alerts.md"))
 print(result.added_jobs, result.unprocessed_message_ids)
 ```
 
