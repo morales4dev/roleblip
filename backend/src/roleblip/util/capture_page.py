@@ -43,11 +43,14 @@ def capture_pages(urls: Sequence[str]) -> Generator[PageCaptureOutcome, None, No
 
     with sync_playwright() as playwright:
         try:
+            # 1. Open your real Chrome with a persistent profile (only once for the entire script)
             context = playwright.chromium.launch_persistent_context(
                 user_data_dir="./perfil_chrome_linkedin",
-                channel="chrome",
-                headless=False,
+                channel="chrome", # Use your installed Google Chrome
+                headless=False, # avoid detection of headless environment
+                args=["--disable-blink-features=AutomationControlled"],
             )
+
         except PlaywrightError as error:
             raise PageCaptureError("Could not start the persistent Chrome context.") from error
         try:
@@ -68,7 +71,7 @@ def capture_pages(urls: Sequence[str]) -> Generator[PageCaptureOutcome, None, No
                             error="http_status" if status_code is not None else "missing_response",
                         )
                         continue
-
+                    # Wait for the job title to appear, indicating that the page has fully loaded
                     page.wait_for_selector("h2.top-card-layout__title", timeout=15000)
                     yield PageCaptureOutcome(
                         url=url,
