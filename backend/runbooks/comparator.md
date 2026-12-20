@@ -21,8 +21,27 @@ uv run --locked roleblip compare --cv /path/to/cv.txt --jd /path/to/job.md
 
 Export the CV from Word as plain text (`.txt`). Copy only the job description text
 from the page and save it as Markdown (`.md`). Saving a whole browser page generally
-produces HTML, not Markdown. Both CLI inputs must exist and contain non-whitespace
-text with the expected extensions.
+produces HTML, not Markdown. The CV and Markdown file must exist, contain
+non-whitespace text, and use the expected extensions.
+
+Alternatively, resolve a saved LinkedIn job by its ID:
+
+```bash
+uv run --locked roleblip compare --cv /path/to/cv.txt --job-id "4503003203"
+```
+
+By default, the CLI reads the repository-root `datasets/jobs.json`, regardless of
+the current working directory. To use another jobs collection, pass its path:
+
+```bash
+uv run --locked roleblip compare --cv /path/to/cv.txt \
+  --job-id "4503003203" --jobs-file /path/to/jobs.json
+```
+
+Use exactly one of `--jd` and `--job-id`; `--jobs-file` is only valid with
+`--job-id`. The selected record's `source_content.about_the_job` is compared.
+Unreadable or invalid JSON, a missing or duplicate matching ID, or an empty
+description is reported as an input error (exit status 2), before a model request.
 
 The Markdown report is printed to standard output; redirect it to a file if needed.
 Use `roleblip compare --help` for flags.
@@ -43,9 +62,10 @@ print(report)
 
 Within an existing async application, `await compare_texts(...)` rather than starting
 another event loop. This function accepts text strings, not paths or the batch
-parser's JSON array. To use a parser record, pass the text in
-`record["source_content"]["about_the_job"]`, after selecting the desired record.
-There is no automatic multi-operation pipeline.
+parser's JSON array. The CLI can resolve a stored job ID; Python callers that
+start from a parser record still select it themselves and pass the text in
+`record["source_content"]["about_the_job"]`. There is no automatic fetch/parse/
+compare pipeline.
 
 ## Output, validation, and failures
 
