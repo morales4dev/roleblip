@@ -3,7 +3,9 @@ from pydantic import ValidationError
 
 from roleblip.linkedin.models import (
     JobDescription,
+    JobMetadata,
     LinkedInJobContent,
+    ParserId,
     validate_job_content,
 )
 
@@ -15,9 +17,37 @@ def test_accepts_required_content_without_optional_fields():
 
     assert validate_job_content(content) == "OK"
     record = JobDescription(source_content=content).model_dump()
-    assert set(record) == {"source_content"}
+    assert set(record) == {"source_content", "metadata"}
+    assert record["metadata"] is None
     assert record["source_content"]["criteria"] == {}
     assert record["source_content"]["location"] is None
+
+
+def test_job_metadata_is_a_sibling_of_source_content():
+    content = LinkedInJobContent(
+        job_id="123", title="Developer", company="Example", about_the_job="Python"
+    )
+
+    record = JobDescription(
+        source_content=content,
+        metadata=JobMetadata(parser=ParserId.TOP_CARD_V1),
+    ).model_dump(mode="json")
+
+    assert record["metadata"] == {"parser": "TopCardJobParserV1"}
+    assert record["source_content"]["job_id"] == "123"
+
+
+def test_job_description_accepts_old_record_without_metadata():
+    content = {
+        "job_id": "123",
+        "title": "Developer",
+        "company": "Example",
+        "about_the_job": "Python",
+    }
+
+    record = JobDescription.model_validate({"source_content": content})
+
+    assert record.metadata is None
 
 
 @pytest.mark.parametrize("field", ["job_id", "title", "company", "about_the_job"])
