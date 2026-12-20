@@ -15,7 +15,7 @@ from roleblip.gmail.checklist import (
     write_checklist,
 )
 from roleblip.linkedin import job_parser, page_fetcher
-from roleblip.linkedin.models import JobDescription
+from roleblip.linkedin.models import JobDescription, JobMetadata
 from roleblip.linkedin.storage import DEFAULT_CACHE_DIR, JobStore
 
 
@@ -164,9 +164,16 @@ def parse_jobs(
                     error=True,
                 )
             else:
-                if parsed.content is None:
-                    raise RuntimeError("Parser returned success without job content.")
-                store.save_record(JobDescription(source_content=parsed.content))
+                if parsed.content is None or parsed.parser_id is None:
+                    raise RuntimeError(
+                        "Parser returned success without content and parser identifier."
+                    )
+                store.save_record(
+                    JobDescription(
+                        source_content=parsed.content,
+                        metadata=JobMetadata(parser=parsed.parser_id),
+                    )
+                )
                 saved += 1
                 mark = "x"
         _persist_states(options.input_path, state, {entry.line_index: mark})

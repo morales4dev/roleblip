@@ -1,8 +1,16 @@
 """Typed LinkedIn source content and its explicit acceptance policy."""
 
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class ParserId(StrEnum):
+    """Identify a versioned LinkedIn job-content parser implementation."""
+
+    EXPANDABLE_DESCRIPTION_V1 = "ExpandableDescriptionJobParserV1"
+    TOP_CARD_V1 = "TopCardJobParserV1"
 
 
 class LinkedInJobContent(BaseModel):
@@ -20,12 +28,21 @@ class LinkedInJobContent(BaseModel):
     about_the_job: str | None = None
 
 
+class JobMetadata(BaseModel):
+    """Contain metadata created by RoleBlip rather than extracted from LinkedIn."""
+
+    model_config = ConfigDict(strict=True, extra="allow")
+
+    parser: ParserId = Field(strict=False)
+
+
 class JobDescription(BaseModel):
     """Contain source content while preserving any previously stored extra fields."""
 
     model_config = ConfigDict(strict=True, extra="allow")
 
     source_content: LinkedInJobContent
+    metadata: JobMetadata | None = None
 
 
 def validate_job_content(content: LinkedInJobContent) -> Literal["OK", "KO"]:

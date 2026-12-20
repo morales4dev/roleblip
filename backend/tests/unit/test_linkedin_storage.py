@@ -4,14 +4,19 @@ from unittest.mock import patch
 import pytest
 
 from roleblip.files import FileStorageError, write_text_atomically
-from roleblip.linkedin.models import JobDescription, LinkedInJobContent
+from roleblip.linkedin.models import (
+    JobDescription,
+    JobMetadata,
+    LinkedInJobContent,
+    ParserId,
+)
 from roleblip.linkedin.storage import JobStore
 
 
 def record(job_id):
     return JobDescription(source_content=LinkedInJobContent(
         job_id=job_id, title="Developer", company="Example", about_the_job="Python"
-    ))
+    ), metadata=JobMetadata(parser=ParserId.TOP_CARD_V1))
 
 
 @pytest.mark.parametrize("operation", ["write", "fsync", "replace"])
@@ -45,7 +50,8 @@ def test_directory_sync_failure_keeps_complete_replacement(tmp_path):
 
 def test_output_retains_raw_previous_records_across_instances(tmp_path):
     output = tmp_path / "jobs.json"
-    previous = record("1").model_dump()
+    previous = record("1").model_dump(mode="json")
+    previous.pop("metadata")
     previous["category"] = "Already enriched"
     del previous["source_content"]["location"]
     output.write_text(json.dumps([previous]))
@@ -61,6 +67,16 @@ def test_output_retains_raw_previous_records_across_instances(tmp_path):
     with pytest.raises(FileStorageError, match="already"):
         restarted.save_record(record("1"))
     assert json.loads(output.read_text()) == saved
+
+
+def test_save_record_requires_parser_metadata(tmp_path):
+    store = JobStore(tmp_path / "jobs.json", tmp_path / "cache")
+    record_without_metadata = JobDescription(source_content=LinkedInJobContent(
+        job_id="1", title="Developer", company="Example", about_the_job="Python"
+    ))
+
+    with pytest.raises(FileStorageError, match="metadata"):
+        store.save_record(record_without_metadata)
 
 
 @pytest.mark.parametrize("content", [

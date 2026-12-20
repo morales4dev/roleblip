@@ -93,6 +93,8 @@ class JobStore:
     def save_record(self, record: JobDescription) -> None:
         """Append one accepted record without changing previously stored objects."""
         job_id = record.source_content.job_id
+        if record.metadata is None:
+            raise FileStorageError("Cannot save a job record without parser metadata.")
         if job_id in self.saved_ids:
             raise FileStorageError(f"Job {job_id} is already saved.")
         if not re.fullmatch(r"[0-9]+", job_id) or validate_job_content(record.source_content) != "OK":

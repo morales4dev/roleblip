@@ -126,6 +126,10 @@ def test_bounded_runs_count_errors_preserve_order_and_apply_exact_pacing(
     assert [item["source_content"]["job_id"] for item in saved] == [
         str(i) for i in ids if i % 5 != 0
     ]
+    assert all(
+        item["metadata"]["parser"] == "TopCardJobParserV1"
+        for item in saved
+    )
     entries = batch_processor.parse_checklist(checklist.read_text())
     assert sum(entry.state == "-" for entry in entries) == count - attempted
     assert sum(entry.state == "e" for entry in entries) == result.failed

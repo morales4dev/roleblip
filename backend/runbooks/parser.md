@@ -3,7 +3,10 @@
 [Backend setup and operation index](../README.md)
 
 Turn imported checklist links into validated `JobDescription` records. Source
-extraction preserves the parser2 spike's behavior; production code lives in
+extraction tries `ExpandableDescriptionJobParserV1` first and uses
+`TopCardJobParserV1` only if extraction or semantic validation fails. A saved
+record uses the accepted result from exactly one parser; fields are never merged.
+Production code lives in
 `roleblip.linkedin.page_fetcher`, `roleblip.linkedin.job_parser`, and
 `roleblip.linkedin.batch_processor`.
 
@@ -73,6 +76,9 @@ The output is one cumulative JSON array, not one file per run:
       "applicants": null,
       "criteria": {},
       "about_the_job": "Build APIs with Python."
+    },
+    "metadata": {
+      "parser": "ExpandableDescriptionJobParserV1"
     }
   }
 ]
@@ -81,7 +87,10 @@ The output is one cumulative JSON array, not one file per run:
 Pydantic checks field types and structure. The separate semantic validator returns
 **OK** only when `job_id`, `title`, `company`, and `about_the_job` all contain
 non-whitespace text. Otherwise it returns **KO**. Optional source text can be null;
-criteria can be empty. No category, affinity, or other enrichment is generated.
+criteria can be empty. `metadata.parser` records the identifier of the parser that
+produced the accepted `source_content`; existing records without metadata remain
+valid and are not assigned invented provenance. No category, affinity, or other
+enrichment is generated.
 
 OK results become `[x]` only after durable output storage. KO results become `[e]`
 and retain their cached HTML. A capture or parsing failure is an explicit job
