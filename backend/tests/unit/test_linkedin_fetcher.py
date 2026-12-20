@@ -5,6 +5,7 @@ import pytest
 from roleblip.files import FileStorageError
 from roleblip.gmail.links import LinkedInJobLink
 from roleblip.linkedin import page_fetcher
+from roleblip.linkedin.settings import ParserSettings
 from roleblip.linkedin.storage import JobStore
 from roleblip.util.capture_page import PageCaptureOutcome
 
@@ -17,7 +18,10 @@ def job_link(job_id):
 
 
 def fetch_pages(links, store, **kwargs):
-    fetcher = page_fetcher.LinkedInPageFetcher(store, **kwargs)
+    fetcher = page_fetcher.LinkedInPageFetcher(
+        store,
+        settings=ParserSettings(**kwargs),
+    )
     return fetcher.fetch(links)
 
 
@@ -34,6 +38,65 @@ def test_cached_pages_are_returned_without_starting_playwright(tmp_path, monkeyp
     assert outcomes[0].job_id == "123"
     assert outcomes[0].source == "cache"
     capture.assert_not_called()
+
+
+def test_cache_only_batches_do_not_sleep(tmp_path, monkeypatch):
+    store = JobStore(tmp_path / "jobs.json", tmp_path / "cache")
+    links = [job_link(str(job_id)) for job_id in range(11)]
+    for link in links:
+        store.save_page(link.job_id, "<html>cached</html>")
+    sleeps = []
+    capture = Mock(side_effect=AssertionError("cache hits must not be captured"))
+    monkeypatch.setattr(page_fetcher, "capture_pages", capture)
+    monkeypatch.setattr(page_fetcher.time, "sleep", sleeps.append)
+
+    outcomes = fetch_pages(links, store)
+
+    assert len(outcomes) == len(links)
+    assert sleeps == []
+    capture.assert_not_called()
+
+
+def test_mixed_cache_and_network_work_only_paces_active_batches(tmp_path, monkeypatch):
+    store = JobStore(tmp_path / "jobs.json", tmp_path / "cache")
+    links = [job_link(str(job_id)) for job_id in range(1, 16)]
+    for job_id in (1, 2, 3, 5, 7, 8, 9, 10, 15):
+        store.save_page(str(job_id), "<html>cached</html>")
+    cached_ids = {"1", "2", "3", "5", "7", "8", "9", "10", "15"}
+    network_links = [link for link in links if link.job_id not in cached_ids]
+    captured_urls = []
+    sleeps = []
+
+    def captures(urls):
+        assert urls == [link.url for link in network_links]
+        for url in urls:
+            captured_urls.append(url)
+            yield PageCaptureOutcome(
+                url=url,
+                html="<html>ready</html>",
+                status_code=200,
+                final_url=url,
+            )
+
+    monkeypatch.setattr(page_fetcher, "capture_pages", captures)
+    monkeypatch.setattr(page_fetcher.random, "uniform", lambda low, high: low)
+    monkeypatch.setattr(page_fetcher.time, "sleep", sleeps.append)
+
+    outcomes = fetch_pages(
+        links,
+        store,
+        batch_size=3,
+        url_delay_min_seconds=11,
+        url_delay_max_seconds=22,
+        batch_delay_min_seconds=33,
+        batch_delay_max_seconds=44,
+    )
+
+    assert [outcome.job_id for outcome in outcomes] == [
+        link.job_id for link in links
+    ]
+    assert captured_urls == [link.url for link in network_links]
+    assert sleeps == [11, 33, 11, 33, 11]
 
 
 def test_successful_pages_are_cached_before_capture_iterator_advances(tmp_path, monkeypatch):
@@ -172,6 +235,42 @@ def test_rate_limit_cooldown_is_honored_and_outcome_returns_after_capture(
     assert store.read_page("1") == "<html>ready</html>"
 
 
+def test_configured_rate_limit_cooldown_and_retry_after_are_additive(
+    tmp_path, monkeypatch,
+):
+    store = JobStore(tmp_path / "jobs.json", tmp_path / "cache")
+    links = [job_link("2"), job_link("1")]
+    sleeps = []
+
+    def captures(urls):
+        yield PageCaptureOutcome(
+            url=urls[0], status_code=429, final_url=urls[0], error="http_status"
+        )
+        yield PageCaptureOutcome(
+            url=urls[1],
+            html="<html>ready</html>",
+            status_code=200,
+            final_url=urls[1],
+        )
+
+    monkeypatch.setattr(page_fetcher, "capture_pages", captures)
+    monkeypatch.setattr(page_fetcher.random, "uniform", lambda low, high: low)
+    monkeypatch.setattr(page_fetcher.time, "sleep", sleeps.append)
+
+    outcomes = fetch_pages(
+        links,
+        store,
+        rate_limit_delay_min_seconds=1200,
+        rate_limit_delay_max_seconds=1300,
+        url_delay_min_seconds=5,
+        url_delay_max_seconds=6,
+    )
+
+    assert isinstance(outcomes[0], page_fetcher.PageRateLimited)
+    assert isinstance(outcomes[1], page_fetcher.PageReady)
+    assert sleeps == [1200, 5]
+
+
 def test_cache_write_failure_stops_fetching_and_raises(tmp_path, monkeypatch):
     store = JobStore(tmp_path / "jobs.json", tmp_path / "cache")
     links = [job_link("2"), job_link("1")]
@@ -191,6 +290,23 @@ def test_cache_write_failure_stops_fetching_and_raises(tmp_path, monkeypatch):
         fetch_pages(links, store)
 
     assert advanced == [links[0].url]
+
+
+def test_fetcher_accepts_more_jobs_than_the_default_run_limit(tmp_path, monkeypatch):
+    store = JobStore(tmp_path / "jobs.json", tmp_path / "cache")
+    links = [job_link(str(job_id)) for job_id in range(101)]
+    for link in links:
+        store.save_page(link.job_id, "<html>cached</html>")
+    monkeypatch.setattr(page_fetcher.time, "sleep", lambda _: None)
+
+    outcomes = fetch_pages(links, store)
+
+    assert len(outcomes) == 101
+    assert all(
+        isinstance(outcome, page_fetcher.PageReady)
+        and outcome.source == "cache"
+        for outcome in outcomes
+    )
 
 
 @pytest.mark.parametrize("batch_size", [0, -1, 11])

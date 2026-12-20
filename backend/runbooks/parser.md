@@ -25,11 +25,22 @@ From `backend/`:
 ```bash
 uv run --locked roleblip parse-jobs --input /path/to/alerts.md --output /path/to/jobs.json
 uv run --locked roleblip parse-jobs --input /path/to/alerts.md --output /path/to/jobs.json --batch-size 10 --cache-dir /path/to/cache
+uv run --locked roleblip parse-jobs --input /path/to/alerts.md --output /path/to/jobs.json --max-jobs-per-run 50 --url-delay-min-seconds 30 --url-delay-max-seconds 90
 ```
 
 `--input` and `--output` are required. `--batch-size` accepts integers 1-10 and
-defaults to 10. See `roleblip parse-jobs --help`. This is a deliberately slow,
-blocking operation; do not launch it expecting an immediate result.
+defaults to 10. `--max-jobs-per-run` accepts positive integers and defaults to
+100. Delay values are in seconds:
+
+| CLI options | Defaults | Validation |
+|---|---:|---|
+| `--url-delay-min-seconds`, `--url-delay-max-seconds` | 60, 240 | Non-negative; minimum must not exceed maximum |
+| `--batch-delay-min-seconds`, `--batch-delay-max-seconds` | 300, 2700 | Non-negative; minimum must not exceed maximum |
+| `--rate-limit-delay-min-seconds`, `--rate-limit-delay-max-seconds` | 900, 1800 | Minimum must be positive and no greater than maximum |
+
+Omit options to use these defaults. See `roleblip parse-jobs --help` for all
+flags. This is a deliberately slow, blocking operation; do not launch it
+expecting an immediate result.
 
 Playwright is installed as a backend runtime dependency by `uv sync --locked`.
 Google Chrome must be installed separately. Capture runs headed and reuses a
@@ -42,12 +53,21 @@ Python scripts use the same operation:
 ```python
 from pathlib import Path
 
-from roleblip.linkedin import parse_jobs
+from roleblip.linkedin import ParserSettings, parse_jobs
 
 result = parse_jobs(
     input_path=Path("/path/to/alerts.md"),
     output_path=Path("/path/to/jobs.json"),
-    batch_size=10,
+    settings=ParserSettings(
+        batch_size=10,
+        max_jobs_per_run=100,
+        url_delay_min_seconds=60,
+        url_delay_max_seconds=240,
+        batch_delay_min_seconds=300,
+        batch_delay_max_seconds=2700,
+        rate_limit_delay_min_seconds=900,
+        rate_limit_delay_max_seconds=1800,
+    ),
     cache_dir=Path("/path/to/cache"),
     diagnostic=print,
 )
@@ -56,7 +76,9 @@ print(result.attempted, result.saved, result.failed, result.skipped, result.reco
 
 Omit `cache_dir` to use the repository-root default. Script callers handle
 `ParseInputError`, `PageCaptureError`, `FileStorageError`, and
-`ChecklistStorageError` explicitly.
+`ChecklistStorageError` explicitly. Configure batch and pacing values in
+`ParserSettings` and pass it as `settings`; `parse_jobs()` does not accept
+individual tuning keywords.
 The optional diagnostic callback receives structured events; without one, the
 operation uses Python logging. Importing the package does not run the operation.
 
@@ -166,39 +188,49 @@ orchestrator verifies the complete ordered outcome-ID list before parsing or
 committing any job. Only then does it call the single-job parser for ready pages.
 Merely importing these modules does not launch a browser or sleep.
 
-Between URLs in the same batch, the fetcher waits a fresh random **1-4 minutes**
-(60-240 seconds), without shuffling or occasional extra breaks. It waits a separate
-random **5-45 minutes** (300-2700 seconds) between batches. There is no normal
-per-URL pause after a batch's final URL or after the final batch.
+Normal pacing applies only to offers that need a network fetch. Within an original
+offer batch, the fetcher waits a random **60-240 seconds** (default) between
+network fetches. It waits a separate random **300-2700 seconds** (default) before
+each network-active batch after the first, skipping cache-only batches. Cache hits
+and cache-only runs add no normal pacing delays, and there is no normal pause after
+the final network fetch. These ranges can be overridden with the corresponding
+minimum/maximum CLI options or `ParserSettings` fields; normal ranges may be set to
+zero to disable that wait.
 
-On HTTP 429, the fetcher waits a fresh random **15-30 minutes** (900-1800 seconds),
+On HTTP 429, the fetcher waits a random **900-1800 seconds** (default fallback),
 or longer if required by a valid `Retry-After` delay/date, before continuing without
-retrying that job in the same invocation. An invalid header is reported and the
+retrying that job in the same invocation. The fallback range is configurable, but
+its minimum must remain positive. An invalid header is reported and the configured
 random cooldown is used. After all capture outcomes return, the orchestrator marks
 the rate-limited job `[e]`. Therefore, if the process is interrupted during that
 cooldown, the checklist entry remains `[ ]` and can be attempted in a later run.
-This cooldown also applies to the final rate-limited job. Normal pacing pauses are
-separate and additive where applicable. Other capture/extraction/validation failures
-become reported `[e]` outcomes; storage and browser-startup failures stop the run.
+This cooldown also applies to the final rate-limited job. Rate-limit cooldowns and
+normal pacing are separate and additive where both apply. Other
+capture/extraction/validation failures become reported `[e]` outcomes; storage and
+browser-startup failures stop the run.
 
 Pacing does not guarantee that LinkedIn will allow access.
 
 ## Outer batches and stopping
 
-The batch processor selects pending entries from the bottom and passes all selected
-URLs to the fetcher once. The fetcher applies the configured batch size and between-
-batch pauses internally. The parser is called only after this capture phase returns.
+The batch processor selects pending entries from the bottom up to
+`max_jobs_per_run` and passes them to the fetcher once. The fetcher applies the
+configured batch size and network-aware pacing internally. The parser is called
+only after this capture phase returns.
 
-Each invocation attempts at most **100 jobs**, including failures and local
-extraction from cached pages. Reconciliation of already saved records is not an
-attempt. At the normal 100-attempt cap, all remaining pending entries from that
-invocation become `[-]`. Existing failed/completed/skipped states stay untouched.
-An interruption or storage failure does not mark unattempted jobs `[-]`.
+Each invocation attempts at most the configured `max_jobs_per_run` jobs
+(default **100**), including failures and local extraction from cached pages.
+Reconciliation of already saved records is not an attempt. At the configured
+attempt cap, all remaining pending entries from that invocation become `[-]`.
+Existing failed/completed/skipped states stay untouched. An interruption or
+storage failure does not mark unattempted jobs `[-]`.
 
-With 100 attempts and the default ten batches, there are 90 per-URL pauses and nine
-between-batch pauses: **135-765 minutes of normal waiting alone**, plus browser
-navigation and any 429 cooldowns. The configured batch size changes the number of
-pauses, not the fixed 100-attempt cap.
+With `max_jobs_per_run=100`, the default batch size, and every selected page fetched
+from the network, there are 90 within-batch pauses and nine between-batch pauses:
+**135-765 minutes of normal waiting alone**, plus browser navigation and any 429
+cooldowns. Cache hits reduce the number of normal pauses. The configured batch size
+and the number of network misses determine pacing; the job limit bounds total
+attempts.
 
 ## Reports and exit status
 

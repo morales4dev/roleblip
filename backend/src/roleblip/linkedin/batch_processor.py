@@ -16,6 +16,7 @@ from roleblip.gmail.checklist import (
 )
 from roleblip.linkedin import job_parser, page_fetcher
 from roleblip.linkedin.models import JobDescription, JobMetadata
+from roleblip.linkedin.settings import ParserSettings
 from roleblip.linkedin.storage import DEFAULT_CACHE_DIR, JobStore
 
 
@@ -24,14 +25,14 @@ class ParseInputError(ValueError):
 
 
 class ParseOptions(BaseModel):
-    """Validate explicit operation paths and the permitted batch-size range."""
+    """Validate parser paths and settings before processing."""
 
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, extra="forbid")
 
     input_path: Path
     output_path: Path
     cache_dir: Path = DEFAULT_CACHE_DIR
-    batch_size: int = Field(default=10, ge=1, le=10)
+    settings: ParserSettings = Field(default_factory=ParserSettings)
 
 
 @dataclass(frozen=True)
@@ -109,19 +110,21 @@ def parse_jobs(
     input_path: Path,
     output_path: Path,
     *,
-    batch_size: int = 10,
+    settings: ParserSettings | None = None,
     cache_dir: Path | None = None,
     diagnostic: Callable[[str], None] | None = None,
 ) -> ParseResult:
     """Process pending jobs with paced batches and durable per-job progress."""
     try:
         options = ParseOptions(
-            input_path=input_path, output_path=output_path, batch_size=batch_size,
+            input_path=input_path,
+            output_path=output_path,
             cache_dir=DEFAULT_CACHE_DIR if cache_dir is None else cache_dir,
+            settings=ParserSettings() if settings is None else settings,
         )
     except ValidationError as error:
         raise ParseInputError(
-            "Parser paths must be Paths and batch size an integer from 1 to 10."
+            "Parser paths and throughput/pacing settings are invalid."
         ) from error
     if _paths_alias(options.input_path, options.output_path):
         raise ParseInputError("Input and output paths alias one another.")
@@ -132,11 +135,11 @@ def parse_jobs(
     job_parser.report_event(
         f"event=run_started pending={len(state.pending)} reconciled={state.reconciled}", diagnostic
     )
-    selected = state.pending[:100]
+    selected = state.pending[:options.settings.max_jobs_per_run]
     attempted = saved = failed = 0
     fetcher = page_fetcher.LinkedInPageFetcher(
         store,
-        batch_size=options.batch_size,
+        settings=options.settings,
         diagnostic=diagnostic,
     )
     capture_outcomes = fetcher.fetch([entry.job_link for entry in selected])
@@ -182,8 +185,11 @@ def parse_jobs(
             f" attempted={attempted} saved={saved} failed={failed}", diagnostic,
         )
     skipped = 0
-    if attempted == 100 and len(state.pending) > 100:
-        skipped_entries = state.pending[100:]
+    if (
+        attempted == options.settings.max_jobs_per_run
+        and len(state.pending) > options.settings.max_jobs_per_run
+    ):
+        skipped_entries = state.pending[options.settings.max_jobs_per_run:]
         _persist_states(options.input_path, state, {entry.line_index: "-" for entry in skipped_entries})
         skipped = len(skipped_entries)
     result = ParseResult(attempted, saved, failed, skipped, state.reconciled)

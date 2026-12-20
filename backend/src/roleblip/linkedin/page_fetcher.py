@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 
 from roleblip.gmail.links import LinkedInJobLink
 from roleblip.linkedin import job_parser
+from roleblip.linkedin.settings import ParserSettings
 from roleblip.linkedin.storage import JobStore
 from roleblip.util.capture_page import PageCaptureOutcome, capture_pages
 
@@ -81,13 +82,11 @@ class LinkedInPageFetcher:
         self,
         store: JobStore,
         *,
-        batch_size: int = 10,
+        settings: ParserSettings | None = None,
         diagnostic: Callable[[str], None] | None = None,
     ) -> None:
-        if not 1 <= batch_size <= 10:
-            raise ValueError("A capture batch size must be from 1 to 10.")
         self._store = store
-        self._batch_size = batch_size
+        self._settings = settings if settings is not None else ParserSettings()
         self._diagnostic = diagnostic
 
     def fetch(self, links: Sequence[LinkedInJobLink]) -> list[PageFetchOutcome]:
@@ -104,11 +103,25 @@ class LinkedInPageFetcher:
         )
         capture_iterator = iter(captures) if captures is not None else None
         outcomes: list[PageFetchOutcome] = []
+        previous_network_batch = False
 
         try:
-            for batch_start in range(0, len(links), self._batch_size):
-                batch = links[batch_start : batch_start + self._batch_size]
-                batch_number = batch_start // self._batch_size + 1
+            for batch_start in range(0, len(links), self._settings.batch_size):
+                batch = links[
+                    batch_start : batch_start + self._settings.batch_size
+                ]
+                batch_number = batch_start // self._settings.batch_size + 1
+                has_network_misses = any(
+                    link.job_id not in cached_ids for link in batch
+                )
+                if has_network_misses and previous_network_batch:
+                    self._cool_down(
+                        "between_batches",
+                        random.uniform(
+                            self._settings.batch_delay_min_seconds,
+                            self._settings.batch_delay_max_seconds,
+                        ),
+                    )
                 job_parser.report_event(
                     f"event=batch_started batch={batch_number} jobs={len(batch)}",
                     self._diagnostic,
@@ -117,8 +130,8 @@ class LinkedInPageFetcher:
                 job_parser.report_event(
                     f"event=batch_complete batch={batch_number}", self._diagnostic
                 )
-                if batch_start + self._batch_size < len(links):
-                    self._cool_down("between_batches", random.uniform(300, 2700))
+                if has_network_misses:
+                    previous_network_batch = True
         finally:
             if captures is not None:
                 captures.close()
@@ -127,8 +140,6 @@ class LinkedInPageFetcher:
 
     def _validate_links(self, links: Sequence[LinkedInJobLink]) -> None:
         job_ids = [link.job_id for link in links]
-        if len(job_ids) > 100:
-            raise ValueError("A capture operation cannot contain more than 100 jobs.")
         if len(job_ids) != len(set(job_ids)):
             raise ValueError("A capture operation cannot contain duplicate job IDs.")
         saved_ids = self._store.saved_ids
@@ -142,16 +153,34 @@ class LinkedInPageFetcher:
         capture_iterator: Iterator[PageCaptureOutcome] | None,
     ) -> list[PageFetchOutcome]:
         outcomes: list[PageFetchOutcome] = []
-        for index, link in enumerate(batch):
+        remaining_network_fetches = sum(
+            link.job_id not in cached_ids for link in batch
+        )
+        for link in batch:
+            is_network_fetch = link.job_id not in cached_ids
             outcome = self._fetch_one(link, cached_ids, capture_iterator)
             outcomes.append(outcome)
             self._report_outcome(outcome)
 
             if isinstance(outcome, PageRateLimited):
-                delay = max(random.uniform(900, 1800), outcome.retry_after_seconds)
+                delay = max(
+                    random.uniform(
+                        self._settings.rate_limit_delay_min_seconds,
+                        self._settings.rate_limit_delay_max_seconds,
+                    ),
+                    outcome.retry_after_seconds,
+                )
                 self._cool_down("rate_limit", delay)
-            if index + 1 < len(batch):
-                self._cool_down("between_urls", random.uniform(60, 240))
+            if is_network_fetch:
+                remaining_network_fetches -= 1
+                if remaining_network_fetches:
+                    self._cool_down(
+                        "between_urls",
+                        random.uniform(
+                            self._settings.url_delay_min_seconds,
+                            self._settings.url_delay_max_seconds,
+                        ),
+                    )
         return outcomes
 
     def _fetch_one(

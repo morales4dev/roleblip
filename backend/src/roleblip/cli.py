@@ -6,6 +6,10 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from pydantic import ValidationError
+
+from roleblip.linkedin.settings import ParserSettings
+
 
 class InputError(Exception):
     """Raised when a comparison input cannot be used."""
@@ -67,10 +71,43 @@ def _build_parser() -> argparse.ArgumentParser:
     job_parser.add_argument("--input", required=True, type=Path, help="Importer checklist path")
     job_parser.add_argument("--output", required=True, type=Path, help="Cumulative JSON output path")
     job_parser.add_argument(
-        "--batch-size", type=int, default=10, help="URLs per batch, from 1 to 10 (default: 10)"
+        "--batch-size", type=int, help="URLs per batch, from 1 to 10 (default: 10)"
     )
     job_parser.add_argument(
         "--cache-dir", type=Path, help="HTML cache folder (default: repository-root datasets/cache)"
+    )
+    job_parser.add_argument(
+        "--max-jobs-per-run", type=int, help="Maximum pending jobs attempted in one run (default: 100)"
+    )
+    job_parser.add_argument(
+        "--url-delay-min-seconds",
+        type=float,
+        help="Minimum delay between network fetches in a batch (default: 60)",
+    )
+    job_parser.add_argument(
+        "--url-delay-max-seconds",
+        type=float,
+        help="Maximum delay between network fetches in a batch (default: 240)",
+    )
+    job_parser.add_argument(
+        "--batch-delay-min-seconds",
+        type=float,
+        help="Minimum delay between network-active batches (default: 300)",
+    )
+    job_parser.add_argument(
+        "--batch-delay-max-seconds",
+        type=float,
+        help="Maximum delay between network-active batches (default: 2700)",
+    )
+    job_parser.add_argument(
+        "--rate-limit-delay-min-seconds",
+        type=float,
+        help="Minimum fallback cooldown after HTTP 429 (default: 900)",
+    )
+    job_parser.add_argument(
+        "--rate-limit-delay-max-seconds",
+        type=float,
+        help="Maximum fallback cooldown after HTTP 429 (default: 1800)",
     )
     return parser
 
@@ -120,7 +157,10 @@ def _run_gmail_import(output_path: Path | None, debug: bool = False) -> int:
 
 
 def _run_job_parse(
-    input_path: Path, output_path: Path, batch_size: int, cache_dir: Path | None
+    input_path: Path,
+    output_path: Path,
+    cache_dir: Path | None,
+    settings: ParserSettings,
 ) -> int:
     from roleblip.files import FileStorageError
     from roleblip.gmail.checklist import ChecklistStorageError
@@ -129,7 +169,10 @@ def _run_job_parse(
 
     try:
         result = parse_jobs(
-            input_path, output_path, batch_size=batch_size, cache_dir=cache_dir,
+            input_path,
+            output_path,
+            cache_dir=cache_dir,
+            settings=settings,
             diagnostic=_write_diagnostic,
         )
     except ParseInputError as error:
@@ -156,7 +199,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "import-linkedin-alerts":
         return _run_gmail_import(args.output, debug=args.debug)
     if args.command == "parse-jobs":
-        return _run_job_parse(args.input, args.output, args.batch_size, args.cache_dir)
+        settings_values = {
+            "batch_size": args.batch_size,
+            "max_jobs_per_run": args.max_jobs_per_run,
+            "url_delay_min_seconds": args.url_delay_min_seconds,
+            "url_delay_max_seconds": args.url_delay_max_seconds,
+            "batch_delay_min_seconds": args.batch_delay_min_seconds,
+            "batch_delay_max_seconds": args.batch_delay_max_seconds,
+            "rate_limit_delay_min_seconds": args.rate_limit_delay_min_seconds,
+            "rate_limit_delay_max_seconds": args.rate_limit_delay_max_seconds,
+        }
+        try:
+            settings = ParserSettings(
+                **{
+                    key: value
+                    for key, value in settings_values.items()
+                    if value is not None
+                }
+            )
+        except ValidationError as error:
+            _write_diagnostic(
+                f"event=run_failed kind=input detail={str(error)!r}"
+            )
+            return 2
+        return _run_job_parse(
+            args.input,
+            args.output,
+            args.cache_dir,
+            settings,
+        )
 
     try:
         cv_text, jd_text = load_comparison_inputs(args.cv, args.jd)

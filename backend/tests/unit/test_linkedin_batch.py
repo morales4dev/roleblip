@@ -2,11 +2,18 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from pydantic import ValidationError
 
 from roleblip.files import FileStorageError
 from roleblip.gmail.checklist import ChecklistStorageError
 from roleblip.linkedin import batch_processor, job_parser, page_fetcher
-from roleblip.linkedin.batch_processor import ParseInputError, _prepare_run, parse_jobs
+from roleblip.linkedin.batch_processor import (
+    ParseInputError,
+    ParseOptions,
+    _prepare_run,
+    parse_jobs,
+)
+from roleblip.linkedin.settings import ParserSettings
 from roleblip.linkedin.storage import JobStore
 from roleblip.util.capture_page import PageCaptureOutcome
 
@@ -31,6 +38,46 @@ def capture_outcome(url, *, html=None, status_code=200, headers=None, error=None
         headers=headers or {},
         error=error,
     )
+
+
+def test_parse_options_centralize_default_throughput_and_pacing(tmp_path):
+    options = ParseOptions(
+        input_path=tmp_path / "jobs.md",
+        output_path=tmp_path / "jobs.json",
+    )
+
+    assert options.settings.batch_size == 10
+    assert options.settings.max_jobs_per_run == 100
+    assert (
+        options.settings.url_delay_min_seconds,
+        options.settings.url_delay_max_seconds,
+    ) == (60, 240)
+    assert (
+        options.settings.batch_delay_min_seconds,
+        options.settings.batch_delay_max_seconds,
+    ) == (300, 2700)
+    assert (
+        options.settings.rate_limit_delay_min_seconds,
+        options.settings.rate_limit_delay_max_seconds,
+    ) == (900, 1800)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"batch_size": 0},
+        {"batch_size": 11},
+        {"max_jobs_per_run": 0},
+        {"url_delay_min_seconds": -1},
+        {"url_delay_min_seconds": 241},
+        {"batch_delay_min_seconds": 2701},
+        {"rate_limit_delay_min_seconds": 0},
+        {"rate_limit_delay_min_seconds": 1801},
+    ],
+)
+def test_parse_options_reject_invalid_throughput_or_delay_settings(tmp_path, overrides):
+    with pytest.raises(ValidationError):
+        ParserSettings(**overrides)
 
 
 def test_prepare_reconciles_saved_success_and_selects_only_pending(tmp_path):
@@ -110,7 +157,12 @@ def test_bounded_runs_count_errors_preserve_order_and_apply_exact_pacing(
     monkeypatch.setattr(page_fetcher.random, "uniform", lambda low, high: low)
     monkeypatch.setattr(page_fetcher.time, "sleep", sleeps.append)
 
-    result = parse_jobs(checklist, output, batch_size=batch_size, cache_dir=tmp_path / "cache")
+    result = parse_jobs(
+        checklist,
+        output,
+        settings=ParserSettings(batch_size=batch_size),
+        cache_dir=tmp_path / "cache",
+    )
 
     attempted = min(count, 100)
     ids = list(range(count, count - attempted, -1))
@@ -134,6 +186,38 @@ def test_bounded_runs_count_errors_preserve_order_and_apply_exact_pacing(
     assert sum(entry.state == "-" for entry in entries) == count - attempted
     assert sum(entry.state == "e" for entry in entries) == result.failed
     assert all(entry.state != " " for entry in entries)
+
+
+def test_configured_job_limit_marks_unattempted_pending_jobs_skipped(
+    tmp_path, monkeypatch, response_factory,
+):
+    checklist = tmp_path / "jobs.md"
+    output = tmp_path / "jobs.json"
+    checklist.write_text(
+        checklist_line("1") + checklist_line("2") + checklist_line("3")
+    )
+    fetched = []
+
+    def fetch(urls):
+        for url in urls:
+            fetched.append(url)
+            yield capture_outcome(url, html=response_factory(url=url).text)
+
+    monkeypatch.setattr(page_fetcher, "capture_pages", fetch)
+    monkeypatch.setattr(page_fetcher.time, "sleep", lambda _: None)
+
+    result = parse_jobs(
+        checklist,
+        output,
+        settings=ParserSettings(max_jobs_per_run=2),
+        cache_dir=tmp_path / "cache",
+    )
+
+    assert [url.rsplit("/", 1)[1] for url in fetched] == ["3", "2"]
+    assert result.attempted == 2
+    assert result.skipped == 1
+    entries = batch_processor.parse_checklist(checklist.read_text())
+    assert [entry.state for entry in entries] == ["-", "x", "x"]
 
 
 def test_parser_starts_only_after_capture_iterator_closes(
@@ -309,8 +393,8 @@ def test_storage_failure_leaves_unattempted_jobs_pending(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize("size", [0, -1, 11, "10", True])
 def test_invalid_batch_configuration_precedes_io(tmp_path, size):
-    with pytest.raises(ParseInputError):
-        parse_jobs(tmp_path / "missing.md", tmp_path / "jobs.json", batch_size=size)
+    with pytest.raises(ValidationError):
+        ParserSettings(batch_size=size)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -370,7 +454,7 @@ def test_two_batch_failure_recovery_harness(tmp_path, monkeypatch, response_fact
     assert (cache / "10.html").read_text() == "<div>changed markup</div>"
     assert not (cache / "9.html").exists()
     assert calls == ["12", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1"]
-    assert sleeps.count(60) == 10
+    assert sleeps.count(60) == 9
     assert sleeps.count(300) == 1
     assert sleeps.count(900) == 1
 

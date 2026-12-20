@@ -56,6 +56,51 @@ def test_parse_command_rejects_configuration_before_io(tmp_path, size, capsys):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_parse_command_applies_overrides_and_job_limit(
+    tmp_path, monkeypatch, response_factory, capsys,
+):
+    from roleblip.linkedin import page_fetcher
+    from roleblip.util.capture_page import PageCaptureOutcome
+
+    checklist = tmp_path / "jobs.md"
+    output = tmp_path / "jobs.json"
+    checklist.write_text(
+        "- [ ] <https://www.linkedin.com/comm/jobs/view/1>\n"
+        "- [ ] <https://www.linkedin.com/comm/jobs/view/2>\n"
+    )
+    fetched = []
+
+    def capture(urls):
+        for url in urls:
+            fetched.append(url)
+            yield PageCaptureOutcome(
+                url=url,
+                html=response_factory(url=url).text,
+                status_code=200,
+                final_url=url,
+            )
+
+    monkeypatch.setattr(page_fetcher, "capture_pages", capture)
+    monkeypatch.setattr(page_fetcher.time, "sleep", lambda _: None)
+
+    exit_code = main([
+        "parse-jobs", "--input", str(checklist), "--output", str(output),
+        "--cache-dir", str(tmp_path / "cache"), "--batch-size", "1",
+        "--max-jobs-per-run", "1",
+        "--url-delay-min-seconds", "0", "--url-delay-max-seconds", "1",
+        "--batch-delay-min-seconds", "2", "--batch-delay-max-seconds", "3",
+        "--rate-limit-delay-min-seconds", "4", "--rate-limit-delay-max-seconds", "5",
+    ])
+
+    assert exit_code == 0
+    assert [url.rsplit("/", 1)[1] for url in fetched] == ["2"]
+    assert checklist.read_text().splitlines() == [
+        "- [-] <https://www.linkedin.com/comm/jobs/view/1>",
+        "- [x] <https://www.linkedin.com/comm/jobs/view/2>",
+    ]
+    assert "Attempted 1" in capsys.readouterr().out
+
+
 def test_parse_command_reports_fatal_storage_failure(tmp_path, monkeypatch, response_factory, capsys):
     from roleblip.files import FileStorageError
     from roleblip.linkedin import page_fetcher
