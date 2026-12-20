@@ -43,13 +43,18 @@ def capture_pages(urls: Sequence[str]) -> Generator[PageCaptureOutcome, None, No
 
     with sync_playwright() as playwright:
         try:
-            # 1. Open your real Chrome with a persistent profile (only once for the entire script)
-            context = playwright.chromium.launch_persistent_context(
-                user_data_dir="./perfil_chrome_linkedin",
-                channel="chrome", # Use your installed Google Chrome
-                headless=False, # avoid detection of headless environment
-                args=["--disable-blink-features=AutomationControlled"],
-            )
+            # 1a. Open your real Chrome with a persistent profile (only once for the entire script)
+            # context = playwright.chromium.launch_persistent_context(
+            #     user_data_dir="./perfil_chrome_linkedin",
+            #     channel="chrome", # Use your installed Google Chrome
+            #     headless=False, # avoid detection of headless environment
+            #     args=["--disable-blink-features=AutomationControlled"],
+            # )
+
+            # 1b. We connect to your already open browser instead of launching a new one
+            browser = playwright.chromium.connect_over_cdp("http://localhost:9222")
+            # We use your context and current window
+            context = browser.contexts[0]
 
         except PlaywrightError as error:
             raise PageCaptureError("Could not start the persistent Chrome context.") from error
@@ -72,7 +77,11 @@ def capture_pages(urls: Sequence[str]) -> Generator[PageCaptureOutcome, None, No
                         )
                         continue
                     # Wait for the job title to appear, indicating that the page has fully loaded
-                    page.wait_for_selector("h2.top-card-layout__title", timeout=15000)
+                    # page.wait_for_selector("h2.top-card-layout__title", timeout=15000)
+                    # wait fpr the main container <main> to load
+                    page.wait_for_selector("main", timeout=15000)
+                    # short sleep to ensure the description finishes rendering
+                    page.wait_for_timeout(4000)
                     yield PageCaptureOutcome(
                         url=url,
                         html=page.content(),
