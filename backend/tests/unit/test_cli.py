@@ -398,6 +398,144 @@ def test_compare_command_still_runs_the_existing_comparison(
     assert capsys.readouterr().out.strip() == "comparison report"
 
 
+def _job_record(job_id: str, about_the_job: str | None = "Required: Python.") -> dict:
+    return {
+        "source_content": {
+            "job_id": job_id,
+            "title": "Developer",
+            "company": "Example",
+            "about_the_job": about_the_job,
+        }
+    }
+
+
+def test_compare_command_resolves_job_id_from_default_jobs_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import roleblip.cli as cli
+    import roleblip.comparison as comparison
+
+    cv_path, _ = _write_inputs(tmp_path)
+    jobs_path = tmp_path / "jobs.json"
+    jobs_path.write_text(json.dumps([_job_record("123")]), encoding="utf-8")
+    monkeypatch.setattr(cli, "DEFAULT_JOBS_FILE", jobs_path, raising=False)
+    received: list[tuple[str, str]] = []
+
+    async def compare_texts(cv_text: str, jd_text: str) -> str:
+        received.append((cv_text, jd_text))
+        return "comparison report"
+
+    monkeypatch.setattr(comparison, "compare_texts", compare_texts)
+
+    exit_code = main(["compare", "--cv", str(cv_path), "--job-id", "123"])
+
+    assert exit_code == 0
+    assert received == [
+        ("Python, data pipelines, and team leadership.", "Required: Python.")
+    ]
+    assert capsys.readouterr().out.strip() == "comparison report"
+
+
+def test_compare_command_uses_custom_jobs_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import roleblip.comparison as comparison
+
+    cv_path, _ = _write_inputs(tmp_path)
+    jobs_path = tmp_path / "custom-jobs.json"
+    jobs_path.write_text(
+        json.dumps([_job_record("456", "Required: SQL.")]),
+        encoding="utf-8",
+    )
+    received: list[tuple[str, str]] = []
+
+    async def compare_texts(cv_text: str, jd_text: str) -> str:
+        received.append((cv_text, jd_text))
+        return "comparison report"
+
+    monkeypatch.setattr(comparison, "compare_texts", compare_texts)
+
+    exit_code = main([
+        "compare",
+        "--cv",
+        str(cv_path),
+        "--job-id",
+        "456",
+        "--jobs-file",
+        str(jobs_path),
+    ])
+
+    assert exit_code == 0
+    assert received == [
+        ("Python, data pipelines, and team leadership.", "Required: SQL.")
+    ]
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        None,
+        "{invalid JSON",
+        json.dumps([_job_record("other")]),
+        json.dumps([_job_record("123"), _job_record("123")]),
+        json.dumps([_job_record("123", " \n ")]),
+    ],
+)
+def test_compare_command_rejects_unusable_job_id_without_starting_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    records: str | None,
+) -> None:
+    import roleblip.cli as cli
+
+    cv_path, _ = _write_inputs(tmp_path)
+    jobs_path = tmp_path / "jobs.json"
+    if records is not None:
+        jobs_path.write_text(records, encoding="utf-8")
+
+    def unexpected_model_call(awaitable: object) -> None:
+        pytest.fail("invalid stored jobs must not start a model request")
+
+    monkeypatch.setattr(cli.asyncio, "run", unexpected_model_call)
+
+    exit_code = main([
+        "compare",
+        "--cv",
+        str(cv_path),
+        "--job-id",
+        "123",
+        "--jobs-file",
+        str(jobs_path),
+    ])
+
+    assert exit_code == 2
+    assert capsys.readouterr().err
+
+
+def test_compare_command_rejects_jobs_file_with_local_jd(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cv_path, jd_path = _write_inputs(tmp_path)
+
+    exit_code = main([
+        "compare",
+        "--cv",
+        str(cv_path),
+        "--jd",
+        str(jd_path),
+        "--jobs-file",
+        str(tmp_path / "jobs.json"),
+    ])
+
+    assert exit_code == 2
+    assert "only be used with --job-id" in capsys.readouterr().err
+
+
 def test_import_help_matches_the_runbook(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

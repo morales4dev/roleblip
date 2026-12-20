@@ -19,7 +19,7 @@ class FakePlaywrightTimeoutError(FakePlaywrightError):
 
 
 def install_playwright_mock(monkeypatch, page):
-    calls = {"launch": [], "manager_exit": 0}
+    calls = {"connect": [], "manager_exit": 0}
 
     class Context:
         pages = [page]
@@ -29,10 +29,13 @@ def install_playwright_mock(monkeypatch, page):
 
     context = Context()
 
+    class Browser:
+        contexts = [context]
+
     class Chromium:
-        def launch_persistent_context(self, **kwargs):
-            calls["launch"].append(kwargs)
-            return context
+        def connect_over_cdp(self, url):
+            calls["connect"].append(url)
+            return Browser()
 
     class Manager:
         def __enter__(self):
@@ -58,6 +61,11 @@ class FakePage:
         self.visited = []
         self.selectors = []
         self.current_url = ""
+        self.timeouts = []
+
+    @property
+    def url(self):
+        return self.current_url
 
     def goto(self, url, *, wait_until):
         assert wait_until == "domcontentloaded"
@@ -70,6 +78,9 @@ class FakePage:
     def wait_for_selector(self, selector, *, timeout):
         self.selectors.append((selector, timeout))
 
+    def wait_for_timeout(self, timeout):
+        self.timeouts.append(timeout)
+
     def content(self):
         return f"<html>{self.current_url}</html>"
 
@@ -80,15 +91,11 @@ def test_capture_pages_reuses_one_persistent_context_and_page(monkeypatch):
 
     outcomes = list(capture_pages(URLS))
 
-    assert calls["launch"] == [{
-        "user_data_dir": "./perfil_chrome_linkedin",
-        "channel": "chrome",
-        "headless": False,
-    }]
+    assert calls["connect"] == ["http://localhost:9222"]
     assert page.visited == list(URLS)
     assert page.selectors == [
-        ("h2.top-card-layout__title", 15000),
-        ("h2.top-card-layout__title", 15000),
+        ("main", 15000),
+        ("main", 15000),
     ]
     assert [outcome.html for outcome in outcomes] == [
         f"<html>{url}</html>" for url in URLS

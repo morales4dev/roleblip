@@ -2,13 +2,19 @@
 
 import argparse
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Sequence
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
+from roleblip.linkedin.models import JobDescription
 from roleblip.linkedin.settings import ParserSettings
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_JOBS_FILE = _REPO_ROOT / "datasets" / "jobs.json"
+_JOB_RECORDS = TypeAdapter(list[JobDescription])
 
 
 class InputError(Exception):
@@ -32,10 +38,48 @@ def _read_input(path: Path, expected_suffix: str, label: str) -> str:
     return text
 
 
-def load_comparison_inputs(cv_path: Path, jd_path: Path) -> tuple[str, str]:
-    """Read and validate the user's CV and job-description files."""
+def _read_job_description(job_id: str, jobs_path: Path) -> str:
+    try:
+        jobs = _JOB_RECORDS.validate_python(
+            json.loads(jobs_path.read_text(encoding="utf-8"))
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError, ValidationError) as error:
+        raise InputError(f"Unable to read a valid job collection: {jobs_path}") from error
+
+    matches = [
+        job.source_content
+        for job in jobs
+        if job.source_content.job_id == job_id
+    ]
+    if not matches:
+        raise InputError(f"Job ID {job_id!r} was not found in {jobs_path}")
+    if len(matches) > 1:
+        raise InputError(f"Job ID {job_id!r} is ambiguous in {jobs_path}")
+
+    about_the_job = matches[0].about_the_job
+    if about_the_job is None or not about_the_job.strip():
+        raise InputError(f"Job ID {job_id!r} has no job description in {jobs_path}")
+    return about_the_job
+
+
+def load_comparison_inputs(
+    cv_path: Path,
+    jd_path: Path | None = None,
+    *,
+    job_id: str | None = None,
+    jobs_file: Path | None = None,
+) -> tuple[str, str]:
+    """Read and validate one CV and exactly one job-description source."""
+    if (jd_path is None) == (job_id is None):
+        raise InputError("Provide exactly one of --jd or --job-id")
+    if jobs_file is not None and job_id is None:
+        raise InputError("--jobs-file can only be used with --job-id")
+
     cv_text = _read_input(cv_path, ".txt", "CV")
-    jd_text = _read_input(jd_path, ".md", "Job description")
+    if jd_path is not None:
+        jd_text = _read_input(jd_path, ".md", "Job description")
+    else:
+        jd_text = _read_job_description(job_id, jobs_file or DEFAULT_JOBS_FILE)
     return cv_text, jd_text
 
 
@@ -44,14 +88,23 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     compare_parser = subparsers.add_parser(
         "compare",
-        help="Compare a CV with a saved Markdown job description",
+        help="Compare a CV with a Markdown job description or stored job ID",
     )
     compare_parser.add_argument("--cv", required=True, type=Path, help="Path to a CV .txt file")
-    compare_parser.add_argument(
+    jd_source = compare_parser.add_mutually_exclusive_group(required=True)
+    jd_source.add_argument(
         "--jd",
-        required=True,
         type=Path,
         help="Path to a job-description .md file",
+    )
+    jd_source.add_argument(
+        "--job-id",
+        help="Job ID in the repository's datasets/jobs.json file",
+    )
+    compare_parser.add_argument(
+        "--jobs-file",
+        type=Path,
+        help="Jobs JSON path (only with --job-id; defaults to repository datasets/jobs.json)",
     )
     import_parser = subparsers.add_parser(
         "import-linkedin-alerts",
@@ -230,7 +283,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     try:
-        cv_text, jd_text = load_comparison_inputs(args.cv, args.jd)
+        cv_text, jd_text = load_comparison_inputs(
+            args.cv,
+            args.jd,
+            job_id=args.job_id,
+            jobs_file=args.jobs_file,
+        )
     except InputError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2
