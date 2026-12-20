@@ -7,6 +7,9 @@ extraction preserves the parser2 spike's behavior; production code lives in
 `roleblip.linkedin.page_fetcher`, `roleblip.linkedin.job_parser`, and
 `roleblip.linkedin.batch_processor`.
 
+## Open the browser
+google-chrome --remote-debugging-port=9222 --user-data-dir=/home/morales4dev/chromesink
+
 ## Invocation
 
 Use the backend uv environment. No model or Gmail credentials are needed: this
